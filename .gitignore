@@ -1,0 +1,38 @@
+# --- Game files: never committed, never distributed -----------------------
+original rom/
+game/
+*.iso
+*.xex
+*.xexp
+*.cci
+*.god
+*.zar
+
+# Everything made from a game copy
+app/assets/
+app/generated/
+app/out/
+out/
+*.nro
+*.elf
+*.map
+deko3d_glsl*.bin
+shader_cache*.cpp
+renut_image.bin
+*.rdc
+*.gcda
+*.gcno
+*.gcov
+*.stream
+
+# --- Build tools and local state ------------------------------------------
+.toolchain/
+tools/bin/
+tools/rust/cars2ctl/target/
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db
+
+# --- Third-party source fetched by tools/setup.py -------------------------
+app/thirdparty/SPIRV-Cross/

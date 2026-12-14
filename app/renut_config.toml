@@ -1,0 +1,11 @@
+# Cars 2 - ReXGlue codegen configuration.
+# The reference build starts with the generator's exact defaults: no register
+# diet, no mode lookahead, no local copies. Those options change how the C++ is
+# written and must each be proved against the generated reference first.
+# Optional keys are added here only after that proof (docs/cars2-notes.md).
+
+includes = [
+"config/renut_funcs.toml",
+"config/renut_hooks.toml",
+"overrides.toml",
+]

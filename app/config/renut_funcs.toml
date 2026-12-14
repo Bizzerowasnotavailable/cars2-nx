@@ -1,0 +1,5 @@
+# Cars 2: named functions and explicit function boundaries.
+# Empty at the start. Add an address here only with evidence from the game's
+# own code (a pointer table, a call target, or a disassembly window).
+
+[functions]

@@ -1,0 +1,9 @@
+# Cars 2: function boundaries the code generator does not find by itself.
+# Every entry needs its evidence in the comment.
+
+[functions]
+
+# First codegen (v0.15.0, 2026-12-14): a tail branch from 0x828077C8 lands on
+# 0x8280D460, which starts no scanned function. Add the target and generate
+# again; the branch becomes a tail call.
+"0x8280D460" = { }

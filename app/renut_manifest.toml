@@ -1,0 +1,13 @@
+# Cars 2 (Xbox 360, title 425607FE) - ReXGlue codegen manifest.
+# The internal project name stays "renut" so the base's CMake, post-codegen steps
+# and renderer glue find generated/renut_*. The game's own files are never in
+# this repository: point file_path/game_root at your extracted disc.
+
+[project]
+sdk_version = "0.10.0"
+name = "renut"
+
+[entrypoint]
+file_path = "../../game/default.xex"
+out_directory_path = "generated"
+includes = ["renut_config.toml"]

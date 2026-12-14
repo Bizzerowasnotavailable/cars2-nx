@@ -1,0 +1,13 @@
+[package]
+name = "cars2ctl"
+version = "0.1.0"
+edition = "2021"
+description = "Cars 2 (Xbox 360) disc inspector and extractor for the Switch port build"
+license = "GPL-3.0-only"
+
+[dependencies]
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1

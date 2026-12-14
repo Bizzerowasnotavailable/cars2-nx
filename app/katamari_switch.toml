@@ -1,0 +1,4 @@
+# Cars 2 - the player's settings, written next to the NRO as katamari.toml
+# when the file is missing. The name is kept for the base's build.
+log_level = "info"
+log_file_writer = true

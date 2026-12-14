@@ -1,0 +1,9 @@
+# Cars 2 - fixed settings compiled into the NRO.
+# The file name stays katamari_switch_defaults.toml because the base's CMake
+# reads this exact name. It is the port's own file; no Katamari setting remains.
+gpu_plugin = ""
+log_level = "off"
+log_file_writer = false
+msaa_level = 1
+banjo_renut_smaa = true
+switch_guest_stack_mb = 8

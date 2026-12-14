@@ -1,0 +1,52 @@
+# renut-ultimate (game-code idea 72, tools/indirect_no_cache.py): the polymorphic indirect call sites of a PC
+# census (indirect_census.txt; at least 100000 calls, the busiest target under 0.5 of them): tools/indirect_calls.py writes them
+# without the one-entry site cache. <function> <site>  # calls, busiest target's share
+# Game-code idea 74 (2026-12-09): the union with the polymorphic sites of the b1attract census (600 s of title and attract
+# demos; for a promoted site, the calls its guards do not catch).
+82210630 2  # idea 72: 62053459 calls, 12.4 %; idea 74: 7972882 calls, 6.6 %
+82224DD0 1000  # idea 74: 278440 calls, 44.7 %
+82228300 1000  # idea 74: 249125 calls, 8.4 %
+82229570 0  # idea 72: 3530517 calls, 49.8 %
+822744E8 1000  # idea 74: 1847104 calls, 35.8 %
+8241EEB8 2  # idea 72: 2050630 calls, 35.5 %; idea 74: 260960 calls, 5.7 %
+8241EEB8 3  # idea 72: 170928 calls, 20.1 %; idea 74: 317500 calls, 6.0 %
+82490E38 1  # idea 72: 17548239 calls, 45.2 %
+8249C960 0  # idea 72: 18741635 calls, 23.7 %; idea 74: 1382588 calls, 30.0 %
+824AC010 0  # idea 74: 937368 calls, 47.6 %
+82534AB0 0  # idea 72: 227127 calls, 41.8 %; idea 74: 607703 calls, 46.5 %
+82542848 0  # idea 72: 356487 calls, 48.5 %; idea 74: 944259 calls, 46.9 %
+8264D368 0  # idea 72: 574163 calls, 6.3 %; idea 74: 1056256 calls, 6.7 %
+82651ED8 0  # idea 72: 112035 calls, 44.3 %; idea 74: 223779 calls, 44.3 %
+82652DF8 0  # idea 72: 139971 calls, 44.3 %; idea 74: 251715 calls, 44.3 %
+82656DF8 0  # idea 72: 32107653 calls, 8.1 %; idea 74: 42008195 calls, 9.1 %
+82662DB0 0  # idea 72: 411255 calls, 49.8 %; idea 74: 739575 calls, 49.8 %
+82662DB0 1  # idea 72: 411255 calls, 13.1 %; idea 74: 739575 calls, 13.1 %
+826693E8 0  # idea 72: 411255 calls, 0.5 %; idea 74: 739575 calls, 0.5 %
+82670808 0  # idea 72: 1944060 calls, 0.0 %; idea 74: 3499619 calls, 0.0 %
+82670970 0  # idea 72: 1944060 calls, 0.0 %; idea 74: 3499619 calls, 0.0 %
+82670A60 1  # idea 72: 2196922 calls, 0.8 %; idea 74: 4109346 calls, 0.7 %
+82670AF0 0  # idea 72: 2196922 calls, 0.8 %; idea 74: 4109346 calls, 0.7 %
+826713C8 0  # idea 72: 22526800 calls, 6.1 %; idea 74: 16604835 calls, 14.9 %
+82682F68 0  # idea 72: 2523009 calls, 0.0 %; idea 74: 4438233 calls, 0.0 %
+826907A8 0  # idea 72: 578949 calls, 26.4 %; idea 74: 938614 calls, 26.9 %
+826981A8 0  # idea 72: 1944060 calls, 0.0 %; idea 74: 3499619 calls, 0.0 %
+826981A8 3  # idea 74: 114841 calls, 0.0 %
+826981A8 4  # idea 72: 1944060 calls, 0.0 %; idea 74: 3499619 calls, 0.0 %
+826982E8 4  # idea 72: 578949 calls, 26.4 %; idea 74: 938614 calls, 26.9 %
+82698548 3  # idea 72: 2196922 calls, 0.8 %; idea 74: 4109346 calls, 0.7 %
+82698548 4  # idea 72: 2196922 calls, 47.1 %; idea 74: 4109346 calls, 47.5 %
+82698548 6  # idea 74: 690466 calls, 5.0 %
+82698548 7  # idea 72: 2196922 calls, 0.8 %; idea 74: 4109346 calls, 0.7 %
+8269AEB8 0  # idea 72: 1021017 calls, 0.1 %; idea 74: 1806887 calls, 0.0 %
+826A6260 1  # idea 72: 874353 calls, 0.7 %; idea 74: 1576695 calls, 0.6 %
+826C0EF8 0  # idea 72: 578949 calls, 26.4 %; idea 74: 938614 calls, 26.9 %
+826E9E38 2  # idea 72: 7850590 calls, 4.0 %; idea 74: 12555125 calls, 4.0 %
+826E9E38 3  # idea 72: 285476 calls, 2.2 %; idea 74: 456550 calls, 2.2 %
+8271C5E8 0  # idea 72: 9654685 calls, 47.6 %; idea 74: 2082125 calls, 46.2 %
+8271C5E8 1  # idea 72: 9654685 calls, 47.6 %; idea 74: 2082125 calls, 46.2 %
+8276D3C0 0  # idea 74: 131418 calls, 8.5 %
+82780D80 0  # idea 72: 18655385 calls, 8.7 %; idea 74: 35985832 calls, 8.6 %
+8278B190 0  # idea 74: 711098 calls, 43.3 %
+8279AE78 2  # idea 72: 1728648 calls, 26.5 %; idea 74: 1193085 calls, 25.3 %
+8279AFA8 0  # idea 72: 376439 calls, 35.0 %; idea 74: 817772 calls, 38.4 %
+827E67F0 0  # idea 72: 298481 calls, 35.3 %; idea 74: 588505 calls, 35.0 %

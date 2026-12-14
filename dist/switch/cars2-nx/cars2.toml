@@ -1,0 +1,4 @@
+# Cars 2 — player settings, read next to the NRO.
+# The game files are NOT here: put the extracted disc in ./game_root/.
+log_level = "info"
+log_file_writer = true
