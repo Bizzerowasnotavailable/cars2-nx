@@ -97,9 +97,10 @@ Tools: ReXGlue SDK, the renut ultimate base (deko3d), and Rust disc tooling.
 ### Repository
 
 - The user asked to push everything on 2026-12-14, before a working NRO.
-- No GitHub login, token, SSH key or `gh` CLI is present on this machine, and
-  `Bizzero/cars2-nx` does not exist. The local commit is ready; the push needs
-  the repository URL (or a GitHub login).
+- Created the private repository `Bizzerowasnotavailable/cars2-nx` and pushed
+  `main` at commit `7e499c27`.
+- The repository has no game files and no code generated from a game. It is
+  private; make it public only when the user asks and the port is ready.
 
 ## Open work, in order
 
@@ -114,7 +115,7 @@ Tools: ReXGlue SDK, the renut ultimate base (deko3d), and Rust disc tooling.
    deko3d shader package. Renut skips draws whose shader is missing.
 5. Bind input, file system paths, XAM and audio to the game's own calls.
 6. Test on the user's Eden emulator, then on the console.
-7. Push the repository when the user supplies the URL or logs in.
+7. Make the repository public when the user asks and the port is ready.
 
 ## Test plan
 
