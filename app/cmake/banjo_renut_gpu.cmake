@@ -46,13 +46,20 @@ if(REXGLUE_PLATFORM_SWITCH)
     set(PLUME_DEKO3D ON CACHE BOOL "deko3d back end (Switch)" FORCE)
     # The host shaders' deko3d blobs (gpu.cmake renut_host_shader) need the PC tools tools/deko3d_build_tools.sh builds.
     set(BANJO_DEKO3D_HOST_SHADERS ON)
-    set(BANJO_DEKO3D_SPIRV_CROSS "${CMAKE_SOURCE_DIR}/../out/deko3d_tools/spirv-cross-build/spirv-cross.exe" CACHE FILEPATH
-        "SPIRV-Cross for the deko3d host shaders (tools/deko3d_build_tools.sh)")
-    set(BANJO_DEKO3D_UAM "${CMAKE_SOURCE_DIR}/../out/deko3d_tools/uam-build/uam.exe" CACHE FILEPATH
-        "uam (thirdparty/uam built for the PC) for the deko3d host shaders (tools/deko3d_build_tools.sh)")
+    # These are host tools run during the cross build, so their suffix is the host's (.exe on Windows), not the
+    # Switch target's (CMAKE_EXECUTABLE_SUFFIX is empty for the console ELF).
+    if(CMAKE_HOST_WIN32)
+        set(_banjo_host_exe ".exe")
+    else()
+        set(_banjo_host_exe "")
+    endif()
+    set(BANJO_DEKO3D_SPIRV_CROSS "${CMAKE_SOURCE_DIR}/../out/deko3d_tools/spirv-cross-build/spirv-cross${_banjo_host_exe}" CACHE FILEPATH
+        "SPIRV-Cross for the deko3d host shaders (tools/deko3d_build_tools.py or cars2_build.py host)")
+    set(BANJO_DEKO3D_UAM "${CMAKE_SOURCE_DIR}/../out/deko3d_tools/uam-build/uam${_banjo_host_exe}" CACHE FILEPATH
+        "uam (thirdparty/uam built for the PC) for the deko3d host shaders (tools/deko3d_build_tools.py or cars2_build.py host)")
     foreach(_banjo_tool BANJO_DEKO3D_SPIRV_CROSS BANJO_DEKO3D_UAM)
         if(NOT EXISTS "${${_banjo_tool}}")
-            message(FATAL_ERROR "No ${${_banjo_tool}}: run tools/deko3d_build_tools.sh first")
+            message(FATAL_ERROR "No ${${_banjo_tool}}: run python tools/deko3d_build_tools.py (or cars2_build.py host) first")
         endif()
     endforeach()
     # katamari-nx (2026-11-02, futari-nx's design): the release build (tools/renut_release_shaders.py,

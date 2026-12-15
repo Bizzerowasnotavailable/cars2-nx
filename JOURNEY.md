@@ -102,20 +102,93 @@ Tools: ReXGlue SDK, the renut ultimate base (deko3d), and Rust disc tooling.
 - The repository has no game files and no code generated from a game. It is
   private; make it public only when the user asks and the port is ready.
 
+## 2026-12-15
+
+### Host tools and codegen (done)
+
+- Finished the base SDK's `rexglue.exe` host build with LLVM-MinGW 23.1.7,
+  native CMake 4.0.2 and Ninja. Host-only portability patches: `threading_win.cpp`
+  (MinGW has no `__try/__except`), `d3d12_provider.cpp` (explicit `ID3D12Device`
+  GUID), `xinput_input_driver.cpp` (`FARPROC` cast), `dxc_compiler.cpp`
+  (`__CRT_UUID_DECL` for four DXC interfaces). Restored nine FFmpeg generated
+  files the SDK build expected (`config.h`, `avconfig.h`, `ffversion.h`, the
+  codec/parser/bsf/demuxer/muxer/protocol lists).
+- Built SPIRV-Cross, uam, XenosRecomp, and added a host `glslangValidator`
+  build (`out/glslang/StandAlone/glslangValidator.exe`), which the base only
+  had a `.bat` script for. Fetched the DXC binaries from `renderbag/dxc-bin`.
+- Base SDK generator: 339 files, no unresolved branches; four total function
+  boundaries now declared in `app/overrides.toml` (the original `0x8280D460`
+  plus three shared `li r3,0; blr` tail-target stubs, each with its branch
+  evidence). `post_codegen.py` ran every step to completion: 355 generated
+  files, imported-call census clean, `unhooked_d3d_check` found no D3D import
+  that needs its own hook.
+- Bug found and fixed in the base's `tools/gen_card_runs.py`: its statement-start
+  regex matched `std::` as a label, so every `std::atomic_thread_fence(...)`
+  line (9,629 lines in 166 generated files) became the invalid
+  `std::{ REX_CARD_FLUSH_G(); ... }`. The regex now requires `:` not preceded
+  by `:`; the generated files were repaired in place.
+- `tools/cars2_build.py` is now a complete cross-platform driver (`doctor`,
+  `host`, `rust`, `extract`, `codegen`, `shaders`, `switch`, `package`), plus
+  `tools/deko3d_build_tools.py`. `python tools/cars2_build.py rust` builds
+  `tools/bin/cars2ctl.exe` with the nightly GNU target and LLVM-MinGW; the
+  Rust verifier reports the correct disc identity, title and entry point.
+
+### Shaders (done)
+
+- Cars 2 keeps no shader containers in `default.xex` (the existing image
+  scanner found none). They live inside `.tfx` effect files in the game's zip
+  archives. `tools/cars2_shader_dump.py` scans the user's game folder:
+  45,801 entries in 1,862 archives, 2,492 vertex and 3,436 pixel container
+  occurrences, 1,208 unique containers written to `out/renut_shader_dump`
+  (0 errors).
+- `tools/switch_shaders.py` ran the full chain: 1,208 shaders compiled, 0
+  failed; early-alpha pass (little 31, unsupported 594); GLSL optimiser; shader
+  package 24 MB GLSL into 1,655 KB `deko3d_glsl.bin`; `shader_cache_switch.cpp`
+  and `spirv_cache.zst` written for the Switch build.
+
+### Switch build and first NRO
+
+- Configure fixes: `REX_SWITCH_OPUS=OFF` (Cars 2 uses XMA audio and has no
+  Opus `.opcm`/`.xmo`; this devkitPro has no `switch-libopus`); host tools in
+  CMake use the host `.exe` suffix instead of the cross target's
+  `CMAKE_EXECUTABLE_SUFFIX` (empty for the Switch ELF); a host
+  `glslangValidator` is built by `tools/cars2_build.py host`.
+- `python tools/cars2_build.py switch` finished with exit code 0: 1,226 build
+  steps, NRO at `app/out/switch/cars2-nx.nro` (75,301,156 bytes: `HOMEBREW`
+  asset header, `NRO0` header, embedded GLSL package and shader cache).
+  `python tools/cars2_build.py package` staged it with `cars2.toml` and
+  `README.txt` in `out/package/` (no game files).
+- The base's D3D hooks are still at Beautiful Katamari's addresses; nothing
+  else in the game layer (input, files, audio) is bound yet. This NRO is a
+  boot test, not a playable port. Renut will skip draws until Cars 2's own
+  device/draw hooks are found and bound with evidence.
+
+### Build state at this stop
+
+- First NRO built and staged for the user's Eden emulator test (requested
+  2026-12-15). No Eden test has been run here.
+- Nothing has been committed or pushed since `ea8a1f7e`; these 2026-12-15
+  changes wait for the user's Eden result. Local changes: host portability
+  patches, `app/overrides.toml`, `app/CMakeLists.txt`,
+  `app/cmake/banjo_renut_gpu.cmake`, `dxc_compiler.cpp`,
+  `tools/cars2_build.py`, `tools/gen_card_runs.py`, and the new portable
+  `tools/cars2_shader_dump.py`, `tools/deko3d_build_tools.py`,
+  `tools/switch_shaders.py`.
+
 ## Open work, in order
 
-1. Finish `rexglue` host build and run the base's codegen + `post_codegen.py`.
-2. Build the SPIRV-Cross and uam host tools, then the Switch NRO with
-   devkitA64. The first NRO is a boot test, not a playable port.
-3. Find and bind Cars 2's Direct3D 9 device functions. The base's hooks use
+1. Test the first NRO in Eden (boot test), read `rex_stderr.log` and
+   `rex_crash.log`, and fix any boot problem.
+2. Find and bind Cars 2's Direct3D 9 device functions. The base's hooks use
    Beautiful Katamari's addresses; Cars 2 is a different XDK build. Use the
    base's `tools/xdk_sigmatch.py` on the image dump and the generated code,
    and record every address with its evidence. Do not copy addresses.
-4. Dump every shader container from the disc, translate them, and build the
-   deko3d shader package. Renut skips draws whose shader is missing.
-5. Bind input, file system paths, XAM and audio to the game's own calls.
-6. Test on the user's Eden emulator, then on the console.
-7. Make the repository public when the user asks and the port is ready.
+3. Confirm the embedded shader cache and GLSL package resolve the game's own
+   shaders at draw time (Renut skips draws whose shader key has no hook yet).
+4. Bind input, file system paths, XAM and audio to the game's own calls.
+5. Test on the user's Eden emulator, then on the console.
+6. Push the waiting changes once the user confirms the NRO works; make the
+   repository public when the user asks and the port is ready.
 
 ## Test plan
 
@@ -123,3 +196,6 @@ Tools: ReXGlue SDK, the renut ultimate base (deko3d), and Rust disc tooling.
   log and a screenshot.
 - A correct first milestone is the game's own boot code reaching its first
   frame, then the title screen. Gameplay is a later milestone.
+- This first NRO is a boot test: expect missing rendering hooks, so a log
+  showing the game's own code running (and where it stops) is the useful
+  result, even if the screen is black.

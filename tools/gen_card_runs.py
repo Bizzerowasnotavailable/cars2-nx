@@ -90,7 +90,7 @@ SYNC = re.compile(r'\bREX_MUSTTAIL\b|\bREX_INL\w*\(|\binl_sub_[0-9A-F]{8}\(|\bRE
                   r'\bREX_GUEST_(?:SYNC|LWSYNC|EIEIO)\(|\batomic_thread_fence\b|\bppc_trap\(|\bREX_TRAP\w*\(|'
                   r'__builtin_trap|\bREX_UNIMPLEMENTED\b|ExecuteTrap|\bREX_KERNEL\w*\(|\bREX_HOST\w*\(')
 # a sync token is a statement's start when what comes before it on the line ends a statement, a label or a condition
-STARTS = re.compile(r'(?:^\s*|[{};]\s*|\belse\s+|:\s*|\)\s*(?:\[\[(?:un)?likely\]\]\s*)?)$')
+STARTS = re.compile(r'(?:^\s*|[{};]\s*|\belse\s+|(?<!:):\s*|\)\s*(?:\[\[(?:un)?likely\]\]\s*)?)$')
 PUSH = ['#pragma push_macro("REX_CARD")', '#pragma push_macro("REX_GUEST_CAS_C")', '#if REX_GEN_CARD_RUNS_ON',
         '#undef REX_CARD', '#define REX_CARD(ea) REX_CARD_RUN_G(ea)', '#undef REX_GUEST_CAS_C',
         '#define REX_GUEST_CAS_C(ea, p, e, d) REX_GUEST_CAS_RUN_G(ea, p, e, d)', '#endif']

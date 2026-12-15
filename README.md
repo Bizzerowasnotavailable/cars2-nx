@@ -10,15 +10,17 @@ disk speed for the build.
 You must supply your own legally obtained Xbox 360 disc image. Everything made
 from it stays on your computer.
 
-## Status (2026-12-14)
+## Status (2026-12-15)
 
 | Part | State |
 | --- | --- |
 | Disc reader / verifier (`tools/rust/cars2ctl`) | Works: XGD2 partition, 1,983 files, 3.07 GB, title ID, entry point and SHA-256 |
-| ReXGlue code generation | Works: 339 C++ files, no unresolved branch |
-| Base + deko3d build system | Present; the Switch NRO build is the current step |
-| Game layer (D3D hooks, shaders, input, files) | **Not finished.** The base's Direct3D hook layer is still bound to Beautiful Katamari's function addresses. Until Cars 2's own addresses are found and bound, an NRO cannot render or play the game. |
-| Eden test | Waiting for a complete NRO |
+| Host tools (`python tools/cars2_build.py host`) | Works: base SDK generator, SPIRV-Cross, uam, glslangValidator, XenosRecomp, DXC binaries |
+| ReXGlue code generation | Works: 355 files from the base SDK generator, image dump, all post-codegen passes run |
+| Shaders | Works: 1,208 shader containers dumped from the disc's `.tfx` effects, 1,208 compiled, 0 failed; deko3d GLSL + SPIR-V caches built |
+| First Switch NRO | Built: `app/out/switch/cars2-nx.nro` (75,301,156 bytes), staged in `out/package/`; **waiting for the Eden boot test** |
+| Game layer (D3D hooks, input, files, audio) | **Not finished.** The base's Direct3D hook layer is still bound to Beautiful Katamari's function addresses. Until Cars 2's own addresses are found and bound, the NRO is a boot test only and cannot render or play the game. |
+| Eden test | Waiting for the user's result |
 
 This is an early port, not a playable release. The goal is to match the
 original game logic 1:1 by recompiling the game's own code, never by guessing
@@ -30,16 +32,19 @@ what the game does.
 | --- | --- |
 | `app/` | Game layer, renderer, shader translator, CMake project |
 | `sdk/` | ReXGlue SDK with the Switch/Horizon layer |
-| `tools/` | Codegen, post-codegen passes, cross-platform build driver, Rust disc tool |
+| `tools/` | Codegen, post-codegen passes, cross-platform build driver, disc/shader tools, Rust disc tool |
 | `docs/` | Base documentation and `cars2-notes.md` for this port |
 | `dist/` | Files that go on the SD card |
 | `JOURNEY.md` | Progress log, decisions and open problems |
 
 ## Requirements
 
-- Python 3.11 or newer
+- Python 3.11 or newer (with `xxhash` and `Pillow`: `python -m pip install xxhash Pillow`)
 - CMake 3.25 or newer and Ninja
-- Clang 18 or newer (LLVM-MinGW works on Windows; no Visual Studio is required for the generator)
+- Clang 18 or newer (LLVM-MinGW works on Windows; on Windows unpack it under
+  `../.toolchain/llvm-mingw/` or put Clang on `PATH`; no Visual Studio is
+  required for the generator)
+- Git (to fetch SPIRV-Cross and the DXC binaries when building the host tools)
 - Rust (stable or nightly) for `cars2ctl`; optional, the Python extractor works too
 - [devkitPro](https://devkitpro.org) with devkitA64, libnx and deko3d (for the Switch NRO)
 - Your own Cars 2 Xbox 360 disc image (XGD2 `.iso`)
@@ -56,32 +61,36 @@ python tools/cars2_build.py doctor
 # 1. Read your disc into ../game (outside the repository)
 python tools/cars2_build.py extract --iso "path/to/Cars 2.iso"
 
-# 2. Build the code generator once (host Clang + CMake + Ninja)
-#    Windows example with LLVM-MinGW unpacked in ../.toolchain:
-cmake -S sdk -B ../.toolchain/sdk-host -G Ninja \
-  -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_C_COMPILER="C:/path/to/llvm-mingw/bin/x86_64-w64-mingw32-clang.exe" \
-  -DCMAKE_CXX_COMPILER="C:/path/to/llvm-mingw/bin/x86_64-w64-mingw32-clang++.exe" \
-  -DREXGLUE_USE_D3D12=ON -DREXGLUE_USE_VULKAN=ON -DREXGLUE_ENABLE_TRACY=OFF
-cmake --build ../.toolchain/sdk-host --target rexglue -j 10
+# 2. Optional: build the Rust disc tool into tools/bin/ (fast verifier and extractor)
+python tools/cars2_build.py rust
 
-# 3. Translate the game's PowerPC into C++ and run the base's passes
+# 3. Build the host tools once (Clang + CMake + Ninja + git)
+#    SDK generator, SPIRV-Cross, uam, glslangValidator, XenosRecomp, DXC
+python tools/cars2_build.py host
+
+# 4. Translate the game's PowerPC into C++ and run the base's passes
 python tools/cars2_build.py codegen
 
-# 4. Build the Switch NRO
+# 5. Dump the shader containers from your extracted disc and translate them
+python tools/cars2_build.py shaders
+
+# 6. Build the Switch NRO
 python tools/cars2_build.py switch
+
+# 7. Stage the SD-card files in out/package/
+python tools/cars2_build.py package
 ```
 
-The NRO is `app/out/switch/cars2-nx.nro`.
+The NRO is `app/out/switch/cars2-nx.nro` (also copied to `out/package/`).
+The build turns `REX_SWITCH_OPUS` off: Cars 2's sound is XMA and it has no
+Opus media, so devkitPro's optional `switch-libopus` is not needed.
 
-To make the optional Rust disc tool (fast extractor and verifier):
+`tools/deko3d_build_tools.py` builds only the shader host tools (SPIRV-Cross,
+uam, glslangValidator, XenosRecomp) for scripts that need just those.
 
-```sh
-cargo build --release --manifest-path tools/rust/cars2ctl/Cargo.toml
-```
-
-On Windows without MSVC, `python tools/cars2_build.py rust` builds the MinGW
-target with LLVM's unwinder and copies the binary to `tools/bin/`.
+On Windows without MSVC, `python tools/cars2_build.py rust` builds the
+`x86_64-pc-windows-gnu` target with LLVM-MinGW and copies the binary to
+`tools/bin/`.
 
 ## SD card layout
 
@@ -92,6 +101,7 @@ sdmc:/switch/cars2-nx/game_root/       your extracted disc (default.xex, assets/
 ```
 
 The game data is never packed into the NRO. The NRO reads it from `game_root`.
+The log is written next to the NRO (`rex_stderr.log`, `rex_crash.log`).
 
 ## Legal and credits
 

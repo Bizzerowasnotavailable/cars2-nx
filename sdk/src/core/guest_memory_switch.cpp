@@ -130,11 +130,66 @@ State& S() {
     return s;
 }
 
-// banjo-nx (2026-10-17): hbloader passes the process handle; an emulator (Ryujinx) runs NROs without a loader, so
-// there is none, and the current-process pseudo-handle stands in for it.
+/*
+ * A real handle to our own process, for the process-memory calls.
+ *
+ * hbloader passes one in. An emulator without a loader (Ryujinx, Eden) does not, and Eden refuses
+ * svcMapProcessMemory with CUR_PROCESS_HANDLE (its GetObjectWithoutPseudoHandle does not resolve
+ * pseudo-handles), so nothing is mapped into the views and every guest write is lost. Get a real
+ * handle the way hbloader does: send the pseudo-handle to ourselves over IPC, and the kernel puts
+ * a real one into the receiving side. Same method as PPSSPP's MemArenaHorizon.cpp (M4xw).
+ */
+struct ProcessHandleRequest {
+    Handle server;
+    Handle received;
+};
+
+void ReceiveProcessHandle(void* arg) {
+    ProcessHandleRequest* req = static_cast<ProcessHandleRequest*>(arg);
+    void* tls = armGetTls();
+    hipcMakeRequestInline(tls);
+    s32 index = 0;
+    if (R_SUCCEEDED(svcReplyAndReceive(&index, &req->server, 1, INVALID_HANDLE, UINT64_MAX))) {
+        HipcParsedRequest request = hipcParseRequest(tls);
+        if (request.meta.num_copy_handles == 1) {
+            req->received = request.data.copy_handles[0];
+        }
+    }
+    /* No reply: closing the session is what lets the sender's svcSendSyncRequest return. */
+    svcCloseHandle(req->server);
+}
+
+Handle OwnProcessHandleByIpc() {
+    Handle server = INVALID_HANDLE, client = INVALID_HANDLE;
+    if (R_FAILED(svcCreateSession(&server, &client, 0, 0))) return INVALID_HANDLE;
+    ProcessHandleRequest req{server, INVALID_HANDLE};
+    Thread thread;
+    bool started = false;
+    if (R_SUCCEEDED(threadCreate(&thread, &ReceiveProcessHandle, &req, nullptr, 0x1000, 0x20, -2))) {
+        started = R_SUCCEEDED(threadStart(&thread));
+        if (started) {
+            hipcMakeRequestInline(armGetTls(), .num_copy_handles = 1).copy_handles[0] = CUR_PROCESS_HANDLE;
+            svcSendSyncRequest(client);
+            threadWaitForExit(&thread);
+        }
+        threadClose(&thread);
+    }
+    if (!started) svcCloseHandle(server);
+    svcCloseHandle(client);
+    return req.received;
+}
+
 Handle Proc() {
-  const Handle h = envGetOwnProcessHandle();
-  return h != INVALID_HANDLE ? h : CUR_PROCESS_HANDLE;
+    static Handle handle = INVALID_HANDLE;
+    static bool resolved = false;
+    if (!resolved) {
+        resolved = true;
+        handle = envGetOwnProcessHandle();
+        if (handle == INVALID_HANDLE) handle = OwnProcessHandleByIpc();
+        /* Ryujinx accepts the pseudo-handle; keep it if even the IPC transfer failed. */
+        if (handle == INVALID_HANDLE) handle = CUR_PROCESS_HANDLE;
+    }
+    return handle;
 }
 
 /*
@@ -428,6 +483,8 @@ void ReleaseChunk(const Chunk& c) {
 extern "C" {
 
 uint8_t* RexGmInit(size_t size) {
+    /* Resolve the process handle before any lock is held (the self-IPC transfer starts a thread). */
+    Proc();
     State& s = S();
     std::lock_guard<std::mutex> lock(s.mutex);
     if (s.base) return s.base;

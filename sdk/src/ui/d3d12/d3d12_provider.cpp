@@ -256,7 +256,11 @@ bool D3D12Provider::Initialize() {
   while (dxgi_factory->EnumAdapters1(adapter_index, &adapter) == S_OK) {
     DXGI_ADAPTER_DESC1 adapter_desc;
     if (SUCCEEDED(adapter->GetDesc1(&adapter_desc))) {
-      if (SUCCEEDED(pfn_d3d12_create_device_(adapter, D3D_FEATURE_LEVEL_11_0, _uuidof(ID3D12Device),
+      // cars2-nx: LLVM-MinGW's d3d12.h gives ID3D12Device no uuid attribute,
+      // so _uuidof fails there; the interface's own IID is the same on both.
+      static const GUID kId3d12DeviceIid = {0x189819f1, 0x1db6, 0x4b57,
+                                            {0xbe, 0x54, 0x18, 0x21, 0x33, 0x9b, 0x85, 0xf7}};
+      if (SUCCEEDED(pfn_d3d12_create_device_(adapter, D3D_FEATURE_LEVEL_11_0, kId3d12DeviceIid,
                                              nullptr))) {
         if (REXCVAR_GET(d3d12_adapter) >= 0) {
           if (adapter_index == REXCVAR_GET(d3d12_adapter)) {

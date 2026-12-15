@@ -2,3 +2,5 @@
 # The game files are NOT here: put the extracted disc in ./game_root/.
 log_level = "info"
 log_file_writer = true
+# The XDK scheduler runs its work on fibers (SwitchToFiber sub_8280D460, hooked in hooks.cpp).
+guest_fibers_host = true

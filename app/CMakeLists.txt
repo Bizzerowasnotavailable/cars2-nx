@@ -461,6 +461,7 @@ set(RENUT_SOURCES
     # katamari-nx (2026-10-31): DLC packages in the "dlc" folder next to the NRO installed at start (reNut upstream's).
     src/renut_engine/dlc_install.cpp
     src/renut_engine/guest_fibers.cpp  # port 526 (lp3-nx): the XDK's SwitchToFiber as host fibers (guest_fibers_host, off)
+    src/cars2_hooks.cpp  # Cars 2: hook its XDK SwitchToFiber (sub_8280D460) to the host fibers
 	src/renut_engine/FPS.cpp
     # CPU/GPU profiler ported from UnleashedRecomp-NX (see src/profiler/profiler.h).
     src/profiler/profiler.cpp
@@ -1324,9 +1325,15 @@ endif()
 # them in its single include folder; when the SDK is built from source
 # (REXSDK_DIR) they are private to rexruntime, so add them here.
 # SPIR-V initializers of the native renderer's EDRAM transfer / utility shaders (src/me/masseffect/shaders), compiled
-# on the host with glslangValidator (tools/build_glslang.bat builds it from the SDK's glslang). For the Switch build
-# the same host tool is used: SPIR-V is platform independent.
-set(BANJO_GLSLANG_VALIDATOR "${CMAKE_CURRENT_SOURCE_DIR}/../out/glslang/StandAlone/glslangValidator.exe"
+# on the host with glslangValidator (`python tools/cars2_build.py host` builds it from the SDK's glslang). For the Switch
+# build the same host tool is used: SPIR-V is platform independent. The tool runs on the host, so its suffix is the
+# host's (.exe on Windows), not the cross target's.
+if(CMAKE_HOST_WIN32)
+    set(_banjo_host_exe ".exe")
+else()
+    set(_banjo_host_exe "")
+endif()
+set(BANJO_GLSLANG_VALIDATOR "${CMAKE_CURRENT_SOURCE_DIR}/../out/glslang/StandAlone/glslangValidator${_banjo_host_exe}"
     CACHE FILEPATH "Host glslangValidator")
 set(BANJO_GENERATED_SHADER_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated-shaders")
 set(BANJO_EDRAM_SHADER_INCLUDES)

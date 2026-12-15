@@ -115,12 +115,14 @@ X_STATUS XinputInputDriver::Setup() {
   }
 
   module_ = module;
-  XInputGetCapabilities_ = xigc;
-  XInputGetState_ = xigs;
-  XInputGetStateEx_ = xigsEx;
-  XInputGetKeystroke_ = xigk;
-  XInputSetState_ = xiss;
-  XInputEnable_ = xie;
+  // cars2-nx: MinGW's FARPROC is a function pointer; clang refuses the implicit
+  // conversion to void* that MSVC allows. The casts keep both compilers happy.
+  XInputGetCapabilities_ = reinterpret_cast<void*>(xigc);
+  XInputGetState_ = reinterpret_cast<void*>(xigs);
+  XInputGetStateEx_ = reinterpret_cast<void*>(xigsEx);
+  XInputGetKeystroke_ = reinterpret_cast<void*>(xigk);
+  XInputSetState_ = reinterpret_cast<void*>(xiss);
+  XInputEnable_ = reinterpret_cast<void*>(xie);
 
   return X_STATUS_SUCCESS;
 }

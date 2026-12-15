@@ -57,10 +57,54 @@ The executable folder is found through the SDK's fallback path when a loader
 starts the NRO without argv. The fallback is
 `/switch/cars2-nx/cars2-nx.nro` (`app/CMakeLists.txt`).
 
+## Shaders (2026-12-15)
+
+Cars 2's shader containers are not in `default.xex`. They are embedded in the
+`.tfx` effect files inside the game's zip archives. `tools/cars2_shader_dump.py`
+walks the extracted game folder (skipping texture/audio/video extensions by
+default) and validates containers with the same rules as
+`tools/renut_shader_dump.py`:
+
+- 1,862 archives, 45,801 scanned entries, 0 errors.
+- 2,492 vertex + 3,436 pixel container occurrences; 1,208 unique containers
+  (named `vs_<xxh3>.bin` / `ps_<xxh3>.bin` in `out/renut_shader_dump`).
+- `tools/switch_shaders.py`: 1,208 compiled, 0 failed; 24 MB of GLSL packaged
+  into `app/out/renut_switch/deko3d_glsl.bin` (1,655 KB) plus
+  `shader_cache_switch.cpp` and `spirv_cache.zst`.
+
+## Build results (2026-12-15)
+
+- Host tools (all built with LLVM-MinGW on Windows): base `rexglue.exe`,
+  SPIRV-Cross, uam, host `glslangValidator`, XenosRecomp, DXC binaries.
+- Generator + `post_codegen.py`: 355 files in `app/generated`; all passes ran.
+  `app/overrides.toml` holds four boundary declarations (`0x8280D460`,
+  `0x8283F40C`, `0x8283F2F4`, `0x82825D14`), each with its branch evidence.
+- Runs on the Switch: `REX_SWITCH_OPUS=OFF` (XMA audio, no Opus media),
+  `REXGLUE_SWITCH_NVK=OFF` (deko3d only).
+- NRO: `app/out/switch/cars2-nx.nro` (75,301,156 bytes), packaged in
+  `out/package/` with `cars2.toml` and `README.txt`. No game files are in the
+  repository or package.
+
+## Portability fixes (2026-12-15)
+
+- `tools/gen_card_runs.py`: its statement-start regex matched the trailing
+  `:` of `std::`, wrapping `std::atomic_thread_fence(...)` into invalid
+  `std::{ REX_CARD_FLUSH_G(); ... }` in 9,629 places. Fixed the regex and
+  repaired the generated files.
+- `app/cmake/banjo_renut_gpu.cmake` and `app/CMakeLists.txt`: host tool paths
+  use the host executable suffix (`.exe` on Windows) instead of the cross
+  target's empty `CMAKE_EXECUTABLE_SUFFIX`.
+- `tools/cars2_build.py host` builds/fetches every host tool; `shaders` runs
+  the disc dump and full shader translation; `switch` configures and builds;
+  `package` stages the SD-card folder.
+
 ## Open questions
 
 - Which XDK build produced Cars 2? The XEX's imports and library versions will
   say. This decides the D3D device layout.
+- The base's D3D hook addresses are still Beautiful Katamari's. Cars 2's
+  device and draw functions need to be found with `tools/xdk_sigmatch.py` and
+  verified against Cars 2's own code before rendering can work.
 - Is there an on-disc title update? The image carries `$SystemUpdate`, which is
   a system update, not a game title update. No TU package was supplied.
 - The game reads its data through the Xbox 360 file APIs; the SDK maps those

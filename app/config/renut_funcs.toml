@@ -3,3 +3,4 @@
 # own code (a pointer table, a call target, or a disassembly window).
 
 [functions]
+"0x82A23608" = { }  # comparator passed to qsort at 0x827CBBE0; runtime call target; leaf function 0x82A23608..0x82A2367C
