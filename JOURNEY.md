@@ -175,20 +175,107 @@ Tools: ReXGlue SDK, the renut ultimate base (deko3d), and Rust disc tooling.
   `tools/cars2_shader_dump.py`, `tools/deko3d_build_tools.py`,
   `tools/switch_shaders.py`.
 
+## 2026-12-16
+
+### D3D hooks remapped to Cars 2 (XDK 2.0.20500.0)
+
+- Root cause of the black screen: the base's 323 Renut D3D hooks were still at
+  Beautiful Katamari's addresses. All were remapped with evidence to Cars 2
+  addresses (tools/renut_hook_map and /tmp/state_map.json): device allocation
+  **0x5F80**, `Device.CommandBuffer` **0x35E0** with hooked Begin/End/Run
+  CommandBuffer at `0x827F1A48` / `0x827F2CF8` / `0x827F3118`, `kFormatTable`
+  **0x82002BE8** (from SetDepthClear `0x827F5E20` and SetColorClear
+  `0x827F63B8`), depth-clear offsets `0x2A2C`/`0x2A28` (dirty `0x300`),
+  colour-clear offsets `0x2A30`/`0x2A34` (dirty `0xC0`), command-buffer ring
+  fields (`0x3B64`=8, `0x3B58`=0, tiles at `0x3430`, pitch `0x346C`).
+- Fixed build errors: queued delta read chunks 39 → 43;
+  `GuestGetCurrentThreadId()` via PPC TLS; `XMemFree` import `sub_82212800`.
+- `tools/direct_calls.py --redo`: 150,388 calls in 1 file; 638 hooked addresses
+  respected.
+- Added function boundary `0x82A23608` (leaf comparator called by qsort
+  `0x827CBBE0` at `0x827CBCA0`); regenerated the tree and rebuilt.
+
+### First runs with the remapped hooks
+
+- Run 3 (`renut_003.log`): hooks active; Swapchain 1280x720; 140 game frames at
+  13.97 fps, 522 draws, 261 pipeline binds; 30 `XGRegisterVertexShader ... no
+  shader container` errors; fatal `Call to invalid or unregistered function at
+  guest address 0x82A23608`. Screenshot still black.
+- Run 4 (`renut_004.log`, after the 0x82A23608 boundary): **no fatal**; the
+  game boots further, creates 1280x720 colour/depth targets, loads startup
+  assets and FMV, renders 128 game frames at 12.85 fps and 297 presents, but
+  **0 draws**; 9 `no shader container` errors; then hangs before/at the intro
+  movie (`pixar_logo.bik`, fell back from `...\fmv\wsigned\` to
+  `data_xb360\FMV\pixar_logo.bik`).
+- The hang was identified from the stall dump: the main thread was stuck in
+  `sub_827E9618`'s `memcpy`, called from the game's shader clone helper
+  `0x8235A3F0` (path `0x82357410 → 0x8235A708 → 0x8235A568 → 0x8235A3F0`).
+  That clone code reads a shader's container at `+0x368` and physical pointer
+  at `+0x20`; the hooked `D3DDevice_CreateVertexShader` returned a Renut host
+  `ShaderRecord` (host fields right after the D3D header), so the clone read
+  garbage `virtualSize` and its `memcpy` never finished.
+
+### Cars 2 shader object layout and hooks
+
+- Cars 2's own `D3DDevice_CreateVertexShader` (`0x827E9750`) and
+  `CreatePixelShader` (`0x827E9528`) build real guest shader objects:
+  - vertex: `0x368`-byte header, physical pointer at `+0x20`, container
+    virtual part at `+0x368`;
+  - pixel: `0x28`-byte header, physical pointer at `+0x18`, container virtual
+    part at `+0x28`.
+  - container flag bit 0 is **1 for vertex shaders**, **0 for pixel shaders**
+    (verified against the disc's containers: `0x102A1101`/`0x102A1111` vs
+    `0x102A1100`).
+  - objects and physical copies are allocated with XMemAlloc `0x82212688`
+    (header attrs `0x24800000`, physical `0xB5800000`); the guest's
+    `D3DResource_Destroy` frees them with XMemFree `0x82212800`
+    (`0x24800000` / `0xB1800000`).
+- Rewrote `CreateShaderRecord` in `hooks/shader.cpp` to build that guest object
+  (XMemAlloc, zero header, copy container, copy physical, call the
+  XGRegister*Shader hooks, set the `0x100000` created bit) and to keep the host
+  `ShaderRecord` in `g_guest_shaders` (RegisterGuestShader) keyed by object
+  address. Bound `XGRegisterPixelShader` at `0x827E7AA0` (was unhooked at a
+  Katamari address). `XGRegisterVertexShader` is `0x827E9658`.
+- `D3DVertexShader_Bind` is still unhooked (old Katamari `sub_8263FBD0`); the
+  real Cars 2 address is not found yet. The game's own Bind now works on real
+  guest shader objects, but Renut does not record bound declarations/strides.
+
+### Shader cache gap
+
+- `tools/cars2_shader_dump.py` scanned only 4-byte-aligned containers. Cars 2's
+  `.tfx` files pack containers at any byte (e.g. `effects/text.tfx` at 1685),
+  so 137 runtime shaders were missing from the cache (all captured to
+  `shader_capture/` by run 4). Switched the scan to `aligned=False`:
+  13,751 vertex + 13,812 pixel occurrences, **5,121 unique containers**
+  (was 1,208), 0 errors; runtime hashes now match (e.g.
+  `vs_59a7b14c0c9c8df8`, `ps_3458ab332a0bce63` from `startup.zip!effects/text.tfx`).
+- 43 more are Flash UI pixel shaders generated at runtime (`cxadd`, `cxmul`,
+  `tex0`, `ps_3_0.2.0.20500.0` strings; not found in `flash.zip`). Copied the 43
+  captured containers into `out/renut_shader_dump` → 5,164 containers.
+
+### Build state at this stop
+
+- Rebuilding the shader cache/GLSL package from the 5,164 containers
+  (`tools/cars2_build.py shaders`), then the Switch NRO with the shader-object
+  fix. Not yet rebuilt/tested with these fixes.
+- Committed and pushed `a0529c81` before this run (hook remap, boundary, build
+  fixes). Today's shader/object fixes are uncommitted.
+- No game files in the repository.
+
 ## Open work, in order
 
-1. Test the first NRO in Eden (boot test), read `rex_stderr.log` and
-   `rex_crash.log`, and fix any boot problem.
-2. Find and bind Cars 2's Direct3D 9 device functions. The base's hooks use
-   Beautiful Katamari's addresses; Cars 2 is a different XDK build. Use the
-   base's `tools/xdk_sigmatch.py` on the image dump and the generated code,
-   and record every address with its evidence. Do not copy addresses.
-3. Confirm the embedded shader cache and GLSL package resolve the game's own
-   shaders at draw time (Renut skips draws whose shader key has no hook yet).
+1. Finish the shader cache rebuild, rebuild/package the NRO with the new
+   Create*Shader object layout, and test in Eden. Expect the clone memcpy hang
+   and the `no shader container` errors to be gone; watch for the first real
+   draws and whether the screen shows the intro or UI.
+2. Find Cars 2's `D3DVertexShader_Bind` address and hook it if draws lack their
+   declaration/strides. Check the actual draw call count in the next log.
+3. Check any remaining missing-container captures (the runtime Flash shaders)
+   and add them to the cache if their hashes change.
 4. Bind input, file system paths, XAM and audio to the game's own calls.
 5. Test on the user's Eden emulator, then on the console.
-6. Push the waiting changes once the user confirms the NRO works; make the
-   repository public when the user asks and the port is ready.
+6. Commit/push the fixes once verified; make the repository public when the
+   user asks and the port is ready.
 
 ## Test plan
 

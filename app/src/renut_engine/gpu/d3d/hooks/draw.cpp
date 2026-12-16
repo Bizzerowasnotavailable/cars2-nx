@@ -143,6 +143,12 @@ bool ReadVector4(u32 va, float out[4]) {
 // void D3DDevice_DrawVertices(D3DDevice*, D3DPRIMITIVETYPE, UINT StartVertex,
 //                             UINT VertexCount) [0x821FB880]
 void D3DDevice_DrawVertices_hook(u32 device, u32 primitive, u32 start_vertex, u32 vertex_count) {
+  static u32 logged_dv = 0;
+  if (logged_dv < 4 && Active()) {
+    ++logged_dv;
+    RGPU_INFO("DrawVertices dev={:08X} prim={} start={} count={} vs={:08X} ps={:08X}", device, primitive, start_vertex, vertex_count,
+              LoadU32(device + d3d::kDeviceOffsetVertexShader), LoadU32(device + d3d::kDeviceOffsetPixelShader));
+  }
   if (!Active())
     return;
   DrawCall call;
@@ -159,6 +165,13 @@ void D3DDevice_DrawVertices_hook(u32 device, u32 primitive, u32 start_vertex, u3
 //                                    UINT StartIndex, UINT IndexCount) [0x8263F358]
 void D3DDevice_DrawIndexedVertices_hook(u32 device, u32 primitive, u32 base_vertex,
                                         u32 start_index, u32 index_count) {
+  static u32 logged_di = 0;
+  if (logged_di < 4 && Active()) {
+    ++logged_di;
+    RGPU_INFO("DrawIndexedVertices dev={:08X} prim={} base={} start={} count={} vs={:08X} ps={:08X}", device, primitive, base_vertex,
+              start_index, index_count, LoadU32(device + d3d::kDeviceOffsetVertexShader),
+              LoadU32(device + d3d::kDeviceOffsetPixelShader));
+  }
   if (!Active())
     return;
   DrawCall call;
@@ -200,6 +213,12 @@ void D3DDevice_DrawIndexedTessellatedVertices_hook(u32 device, u32 primitive, u3
 //                               const void *pVertexStreamZeroData, UINT Stride) [0x821FD698]
 void D3DDevice_DrawVerticesUP_hook(u32 device, u32 primitive, u32 vertex_count, u32 data,
                                    u32 stride) {
+  static u32 logged_up = 0;
+  if (logged_up < 4 && Active()) {
+    ++logged_up;
+    RGPU_INFO("DrawVerticesUP dev={:08X} prim={} count={} stride={} vs={:08X} ps={:08X}", device, primitive, vertex_count, stride,
+              LoadU32(device + d3d::kDeviceOffsetVertexShader), LoadU32(device + d3d::kDeviceOffsetPixelShader));
+  }
   if (!Active() || !data)
     return;
   DrawCall call;
@@ -252,6 +271,14 @@ void D3DDevice_DrawIndexedVerticesUP_hook(u32 device, u32 primitive, u32 min_ver
 // device, so the draw's state is captured now and its vertices copied at the
 // device's next hook (FlushDeferredVertices).
 u32 D3DDevice_BeginVertices_hook(u32 device, u32 primitive, u32 vertex_count, u32 stride) {
+  static u32 logged_bv = 0;
+  if (logged_bv < 12 && Active()) {
+    ++logged_bv;
+    RGPU_INFO("BeginVertices dev={:08X} prim={} count={} stride={} vs={:08X} ps={:08X} decl={:08X} devdecl={:08X} declwords={:08X},{:08X},{:08X}", device, primitive, vertex_count, stride,
+              LoadU32(device + d3d::kDeviceOffsetVertexShader), LoadU32(device + d3d::kDeviceOffsetPixelShader),
+              LoadU32(device + d3d::kDeviceOffsetVertexDeclaration), device + 0x3098u,
+              LoadU32(device + 0x3098u + 52u), LoadU32(device + 0x3098u + 56u), LoadU32(device + 0x3098u + 60u));
+  }
   const u64 bytes = u64(vertex_count) * stride;
   if (!bytes || bytes > VerticesScratchSize())
     return 0;
@@ -644,12 +671,38 @@ void D3DDevice_Present_hook(u32 device) {
 
 // void D3DDevice_SetVertexShader(D3DDevice*, D3DVertexShader*) [0x821F90D8]
 void D3DDevice_SetVertexShader_hook(u32 device, u32 shader) {
+  static u32 logged = 0;
+  if (logged < 60) {
+    ++logged;
+    RGPU_INFO("SetVertexShader dev={:08X} shader={:08X}", device, shader);
+  }
   native::SetVertexShader(native::DeviceAt(device), shader);
 }
 
 // void D3DDevice_SetPixelShader(D3DDevice*, D3DPixelShader*) [0x821F58A8]
 void D3DDevice_SetPixelShader_hook(u32 device, u32 shader) {
+  static u32 logged = 0;
+  if (logged < 60) {
+    ++logged;
+    RGPU_INFO("SetPixelShader dev={:08X} shader={:08X}", device, shader);
+  }
   native::SetPixelShader(native::DeviceAt(device), shader);
+}
+
+// Cars 2's own fast shader-pair setter (0x827E0368), called by the game's shader bind helper
+// 0x8235A808 with a vertex and a pixel shader object: it writes the shader and literal-constant
+// packets straight into the device ring, without storing the shaders in the device's
+// SetVertexShader/SetPixelShader slots. Renut reads the bound shaders from those slots at every
+// draw, so keep them in step here; the ring packets are not needed (the renderer replaces the
+// draw calls that would consume them).
+void FastShaderPair_hook(u32 device, u32 vertex_shader, u32 pixel_shader, u32, u32, u32, u32, u32) {
+  static u32 logged = 0;
+  if (logged < 12) {
+    ++logged;
+    RGPU_INFO("FastShaderPair dev={:08X} vs={:08X} ps={:08X}", device, vertex_shader, pixel_shader);
+  }
+  native::SetVertexShader(native::DeviceAt(device), vertex_shader);
+  native::SetPixelShader(native::DeviceAt(device), pixel_shader);
 }
 
 } // namespace
@@ -751,5 +804,22 @@ BANJO_RENUT_HOOK_RAW(sub_827F9520) {  // cars2: 824F0150->827F9520
 BANJO_RENUT_UNHOOKED_HOOK_SHARED(sub_82237FE8, D3DDevice_BeginExport_hook);  // D3DDevice_BeginExport  // katamari-nx: not hooked (D3DDevice_BeginExport: XDK 2.0.5632 has no memexport functions (as feedingfrenzy2-nx found for 6534))
 BANJO_RENUT_UNHOOKED_HOOK_SHARED(sub_82237D80, D3DDevice_EndExport_hook);  // D3DDevice_EndExport  // katamari-nx: not hooked (D3DDevice_EndExport: as above)
 BANJO_RENUT_UNHOOKED_HOOK(sub_824E9428, D3DDevice_Present_hook);  // D3DDevice_Present  // katamari-nx: N&B sub_826352B8, D3DDevice_Present: SynchronizeToPresentationInterval sub_824E89E8, Resolve sub_824F12B8, KickOff sub_824E0298, then Swap sub_824E8E90; sig 0.43/0.26  // cars2: not hooked
+BANJO_RENUT_HOOK_RAW(sub_8235A808) {  // Cars 2 game shader-bind helper (handle in r3)
+  static u32 logged = 0;
+  if (logged < 24) {
+    ++logged;
+    const u32 handle = ctx.r3.u32;
+    const u32 thread0 = LoadU32(ctx.r13.u32);
+    const u32 gctx = thread0 ? LoadU32(thread0 + 0xA0) : 0;
+    const u32 gbase = LoadU32(0x82CBC844);
+    const u32 entry = gbase + 0x14F6C + handle * 20;
+    RGPU_INFO("GameBindShader handle={} vs={:08X} ps={:08X} flags={:08X} last={} dev={:08X}", handle,
+              LoadU32(entry + 8), LoadU32(entry + 16), gctx ? LoadU32(gctx + 0x54) : 0,
+              gctx ? LoadU32(gctx + 0x60) : 0, gctx ? LoadU32(gctx + 0x50) : 0);
+  }
+  ::banjo::renut_gpu::PreservedNonVolatiles banjo_keep_(ctx);
+  __imp__sub_8235A808(ctx, base);
+}
+BANJO_RENUT_HOOK(sub_827E0368, FastShaderPair_hook);  // Cars 2 fast shader-pair setter (called by 0x8235A808)
 BANJO_RENUT_HOOK(sub_827E7C98, D3DDevice_SetVertexShader_hook);  // D3DDevice_SetVertexShader  // katamari-nx: N&B sub_821F90D8, signature 0.87 (next 0.75)  // cars2: 824D4930->827E7C98
 BANJO_RENUT_HOOK(sub_827E7AD8, D3DDevice_SetPixelShader_hook);  // D3DDevice_SetPixelShader  // katamari-nx: N&B sub_821F58A8, signature 0.85 (next 0.73)  // cars2: 824D4630->827E7AD8

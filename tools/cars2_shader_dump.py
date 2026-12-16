@@ -33,7 +33,8 @@ SKIP_EXT = {".tstream", ".dds", ".png", ".fnt", ".swf", ".bik", ".fsb", ".fev", 
 def scan_buffer(data: bytes) -> list[tuple[int, int, str]]:
     """Returns (offset, length, kind) for each valid container in data."""
     found = []
-    for o in find_shader_headers(data, aligned=True):
+    # Cars 2's .tfx effect files pack containers at any byte offset (text.tfx: 1685).
+    for o in find_shader_headers(data, aligned=False):
         virt, phys = struct.unpack_from(">II", data, o + 4)
         end = o + virt + phys
         if end > len(data):

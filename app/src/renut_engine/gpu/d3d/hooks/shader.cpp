@@ -59,6 +59,13 @@ REXCVAR_DEFINE_BOOL(banjo_renut_shader_get_function, false, "Banjo/Enhancements"
 
 using namespace renut::gpu;
 
+// Cars 2's own heap: XMemAlloc (sub_82212688) and XMemFree (sub_82212800). The original
+// D3DDevice_CreateVertexShader (0x827E9750) and CreatePixelShader (0x827E9528) allocate the
+// guest shader object and its physical part with them, and the guest's D3DResource_Destroy
+// frees them with XMemFree.
+REX_IMPORT(__imp__sub_82212688, ShaderXMemAlloc, u32(u32, u32));
+REX_IMPORT(__imp__sub_82212800, ShaderXMemFree, void(u32, u32));
+
 REXCVAR_DEFINE_INT32(banjo_renut_shader_reuse, 128, "Banjo/Enhancements",
                      "Renut's renderer (2026-10-23, batch 6): the host shaders of this many shader objects the game "
                      "destroyed are kept, and given to the next object of the same shader instead of a new one (on "
@@ -814,6 +821,17 @@ bool ContainerIsExportOnly(const uint8_t *container) {
   return ((u32(*reinterpret_cast<const be_u32 *>(container + word_offset)) >> 24) & 7) == 7;
 }
 
+void XGRegisterVertexShader_hook(u32 shader, u32 physical);
+void XGRegisterPixelShader_hook(u32 shader, u32 physical);
+
+// Cars 2's shaders live in guest memory in the layout its own D3DDevice_CreateVertexShader
+// (0x827E9750) / CreatePixelShader (0x827E9528) build and its clone code (0x8235A3F0) reads back:
+//   vertex: 0x368-byte header (physical part at +0x20), container virtual part at +0x368
+//   pixel:  0x28-byte header (physical part at +0x18), container virtual part at +0x28
+// The game clones and rebinds its shader objects through that container, so a host ShaderRecord
+// there (host fields right after the D3D header, no container) crashed its clone memcpy. The
+// object is allocated with the game's XMemAlloc, and the host ShaderRecord lives in
+// g_guest_shaders (RegisterGuestShader) keyed by the object address, as for bundle shaders.
 u32 CreateShaderRecord(const be_u32 *function, bool pixel) {
   if (!function)
     return 0;
@@ -822,37 +840,54 @@ u32 CreateShaderRecord(const be_u32 *function, bool pixel) {
   // kameo-nx (2026-11-02, from feedingfrenzy-nx): version 0x0E too (XDK 2135 and 2571); the translator reads it through
   // XenosRecomp/container_0e.h, and only the sizes are read here.
   // culdcept-nx (2026-11-19): version 0x10 too (XDK 2.0.3424's run-time compiler; XenosRecomp/container_10.h).
-  if ((u32(header->flags) & 0xFFFFFF00u) != 0x102A1100u && (u32(header->flags) & 0xFFFFFF00u) != 0x102A0E00u &&
-      (u32(header->flags) & 0xFFFFFF00u) != 0x102A1000u) {
-    RGPU_ERROR("Create{}Shader: not a shader container (flags {:08X})", pixel ? "Pixel" : "Vertex",
-               u32(header->flags));
+  const u32 flags = u32(header->flags);
+  const u32 virtual_size = u32(header->virtualSize);
+  const u32 physical_size = u32(header->physicalSize);
+  if ((flags & 0xFFFFFF00u) != 0x102A1100u && (flags & 0xFFFFFF00u) != 0x102A0E00u &&
+      (flags & 0xFFFFFF00u) != 0x102A1000u) {
+    RGPU_ERROR("Create{}Shader: not a shader container (flags {:08X})", pixel ? "Pixel" : "Vertex", flags);
     return 0;
   }
-
-  auto *shader = CreateRecord<ShaderRecord>(pixel ? RecordKind::PixelShader
-                                                  : RecordKind::VertexShader);
-  if (!shader)
+  // Cars 2's vertex shader containers have flag bit 0 set, pixel shaders clear it (the
+  // original Create*Shader pick the object layout from that bit; RegisterGuestShader checks it).
+  if (((flags & 1u) != 0) == pixel || virtual_size < sizeof(d3d::ShaderContainer) || virtual_size > 0x10000 ||
+      physical_size == 0 || physical_size > 0x100000) {
+    RGPU_ERROR("Create{}Shader: bad container (flags {:08X}, virtual {:X}, physical {:X})",
+               pixel ? "Pixel" : "Vertex", flags, virtual_size, physical_size);
     return 0;
-  const auto type = pixel ? d3d::ResourceType::PixelShader : d3d::ResourceType::VertexShader;
-  shader->x360.resource.Common = kCommonD3DCreated | u32(type);
-  shader->x360.resource.ReferenceCount = 1u;
-
-  shader->hash = HashShaderContainer(container);
-  // Port 196 (TFU-nx's): kept for GetFunction (below), with banjo_renut_shader_get_function.
-  static const bool keep_container = REXCVAR_GET(banjo_renut_shader_get_function);
-  if (keep_container)
-    shader->container.assign(container, container + u32(header->virtualSize) + u32(header->physicalSize));
-  shader->entry = FindShaderEntry(shader->hash);
-  shader->fetch_3d_mask = Fetch3DMask(container);  // kameo-nx (2026-11-03)
-  shader->export_only = !pixel && ContainerIsExportOnly(container);  // vivapinata-nx (2026-11-03)
-  shader->fetch_filters = ScanFetchFilters(container);  // port 145 (tw2de_nx's, 2026-10-31)
-  if (!shader->entry)
-    CaptureMissingShader(container, pixel, shader->hash);
-  NoteShaderSortKey(shader->self_va, shader->hash, ShaderSortableByHash(shader->hash, shader->entry, pixel));  // 2026-10-27
-  PipelineShaderLoaded(shader->entry);
-  // Draws before it may have found no shader at the address (FindShaderLocked).
-  render_thread::Queue([va = shader->self_va] { ForgetShader(va); });
-  return shader->self_va;
+  }
+  const u32 object_header = pixel ? kPixelShaderContainer : kVertexShaderContainer;
+  const u32 object_va = ShaderXMemAlloc(object_header + virtual_size, 0x24800000u);
+  auto *object = object_va ? GuestPtr<u8>(object_va) : nullptr;
+  if (!object) {
+    if (object_va)
+      ShaderXMemFree(object_va, 0x24800000u);
+    return 0;
+  }
+  std::memset(object, 0, object_header);
+  std::memcpy(object + object_header, container, virtual_size);
+  const u32 physical_va = ShaderXMemAlloc(physical_size, 0xB5800000u);
+  auto *physical = physical_va ? GuestPtr<u8>(physical_va) : nullptr;
+  if (!physical) {
+    if (physical_va)
+      ShaderXMemFree(physical_va, 0xB1800000u);
+    ShaderXMemFree(object_va, 0x24800000u);
+    return 0;
+  }
+  std::memcpy(physical, container + virtual_size, physical_size);
+  if (pixel)
+    XGRegisterPixelShader_hook(object_va, physical_va);
+  else
+    XGRegisterVertexShader_hook(object_va, physical_va);
+  // The original sets D3DCOMMON_D3DCREATED (0x100000) after XGRegister*Shader returns.
+  if (auto *common = GuestPtr<be_u32>(object_va))
+    *common = u32(*common) | kCommonD3DCreated;
+  static u32 logged_created = 0;
+  if (logged_created < 20) {
+    ++logged_created;
+    RGPU_INFO("CreateShaderRecord {} object={:08X}", pixel ? "ps" : "vs", object_va);
+  }
+  return object_va;
 }
 
 // The host side of a shader object the guest set up in place: its container is
@@ -879,6 +914,13 @@ void RegisterGuestShader(u32 shader_va, u32 physical_va, bool pixel) {
   std::memcpy(container.data(), header, virtual_size);
   std::memcpy(container.data() + virtual_size, physical, physical_size);
   const uint64_t hash = HashShaderContainer(container.data());
+  {
+    static u32 logged_reg = 0;
+    if (logged_reg < 120) {
+      ++logged_reg;
+      RGPU_INFO("RegisterGuestShader {} obj={:08X} hash={:016X}", pixel ? "ps" : "vs", shader_va, hash);
+    }
+  }
   const RecordKind kind = pixel ? RecordKind::PixelShader : RecordKind::VertexShader;
   const bool export_only = !pixel && ContainerIsExportOnly(container.data());  // vivapinata-nx (2026-11-03)
   // Captured here, where its container is at hand, only when the cache lacks it.
@@ -950,6 +992,11 @@ void XGRegisterVertexShader_hook(u32 shader, u32 physical) {
     }
     word(bind) = 0xFFFFFFFFu;
   }
+  static u32 logged_vs = 0;
+  if (logged_vs < 20) {
+    ++logged_vs;
+    RGPU_INFO("XGRegisterVertexShader shader={:08X} physical={:08X}", shader, physical);
+  }
   RegisterGuestShader(shader, physical, false);
 }
 
@@ -964,6 +1011,11 @@ void XGRegisterPixelShader_hook(u32 shader, u32 physical) {
   words[1] = 1u;            // ReferenceCount
   words[5] = 0xFFFF0000u;   // BaseFlush
   words[6] = physical;      // the physical part (+0x18)
+  static u32 logged_ps = 0;
+  if (logged_ps < 20) {
+    ++logged_ps;
+    RGPU_INFO("XGRegisterPixelShader shader={:08X} physical={:08X}", shader, physical);
+  }
   RegisterGuestShader(shader, physical, true);
 }
 
@@ -1122,4 +1174,4 @@ BANJO_RENUT_HOOK(sub_827E9528, D3DDevice_CreatePixelShader_hook);  // D3DDevice_
 BANJO_RENUT_HOOK(sub_827E7F70, D3DDevice_CreateVertexDeclaration_hook);  // D3DDevice_CreateVertexDeclaration  // katamari-nx: N&B sub_826379A0, signature 0.77 (next 0.47)  // cars2: 824D4C50->827E7F70
 BANJO_RENUT_UNHOOKED_HOOK(sub_8263FBD0, D3DVertexShader_Bind_hook);  // D3DVertexShader_Bind  // katamari-nx: not hooked (D3DVertexShader_Bind: no clear counterpart (sig 0.35/0.28))
 BANJO_RENUT_HOOK(sub_827E9658, XGRegisterVertexShader_hook);  // XGRegisterVertexShader  // katamari-nx: N&B sub_826376C8, signature 0.91 (next 0.32)  // cars2: 824D4838->827E9658
-BANJO_RENUT_UNHOOKED_HOOK(sub_826375A0, XGRegisterPixelShader_hook);  // XGRegisterPixelShader  // katamari-nx: not hooked (XGRegisterPixelShader: no counterpart (sig 0.26))
+BANJO_RENUT_HOOK(sub_827E7AA0, XGRegisterPixelShader_hook);  // XGRegisterPixelShader  // cars2: CreatePixelShader (0x827E9528) calls 0x827E7AA0, the pixel shader header and registration
