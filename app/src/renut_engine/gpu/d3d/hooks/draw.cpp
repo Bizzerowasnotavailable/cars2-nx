@@ -788,6 +788,10 @@ BANJO_RENUT_HOOK_RAW(sub_8232DFA8) {
   u32 words[6];
   for (u32 i = 0; i < 6; ++i)
     words[i] = texture ? LoadU32(gctx + 396u + i * 4u) : 0u;
+  // 0x827E0108 converts the CPU base and mip addresses to GPU addresses when it writes the
+  // ring packet; the device's fetch slot must hold the same converted words.
+  words[1] = native::GpuAddress(words[1]);
+  words[5] = native::GpuAddress(words[5]);
   native::Device dev = native::DeviceAt(device_va);
   if (!dev)
     return;

@@ -286,6 +286,23 @@ Tools: ReXGlue SDK, the renut ultimate base (deko3d), and Rust disc tooling.
 - Run 30 (2 minutes): 300 game frames at 29.97 FPS, 544 draws, no fatal in the
   log tail. Screenshots were captured but not viewed.
 
+### Menu after the cutscenes (run 32)
+
+- The user's run reached the main menu after the three cutscenes, but the menu
+  was mostly black with a cyan frame, a white button and scattered dots.
+- The log showed 64 `[flash] ... resolve destination 82D05948/82D05998
+  (1280x720 fmt 6) dropped for a fetch of other data` warnings. The fetch
+  constant differed only in dword 1: `0B6C0006` (the resolve's GPU address)
+  vs `AB6C0006` (the CPU address).
+- Cause: the fast texture bind hook (`0x8232DFA8`) copied the merged fetch
+  words from the render context (`gctx+396..416`) into the device fetch slot
+  without the CPU-to-GPU address conversion that the game's ring helper
+  `0x827E0108` applies to dwords 1 and 5. The renderer therefore did not find
+  the resolve destination and made an empty texture from guest memory.
+- Fix: convert dwords 1 and 5 with `native::GpuAddress` in the `0x8232DFA8`
+  hook before storing them in the device fetch slot.
+- Rebuilt and packaged; waiting for the user's test.
+
 ### Build state at this stop
 
 - Temporary diagnostic logs removed; the functional fixes above are kept.
