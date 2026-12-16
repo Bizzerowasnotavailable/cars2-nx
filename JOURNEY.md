@@ -253,29 +253,54 @@ Tools: ReXGlue SDK, the renut ultimate base (deko3d), and Rust disc tooling.
   `tex0`, `ps_3_0.2.0.20500.0` strings; not found in `flash.zip`). Copied the 43
   captured containers into `out/renut_shader_dump` → 5,164 containers.
 
+### Shader bind and fast paths (runs 5–29)
+
+- Rebuilt the shader cache (5,164 containers) and the NRO with the guest shader
+  object layout. The clone memcpy hang and `no shader container` errors were
+  gone; the game reached the intro movie, but the screen stayed black.
+- Cars 2 bypasses the standard Renut D3D hooks with private fast paths:
+  - `0x827DFF00`: writes shader float constants straight into the GPU ring
+    (SET_SHADER_CONSTANTS packet). Hooked: remember the packet payload and copy
+    it into the device's `m_Constants` at the next D3D hook (`DrainConstPackets`).
+  - `0x8232DFA8`: fast texture bind. It merges the texture header's fetch
+    constant with a 6-word sampler override into the render context
+    (`gctx+396..416`) and never calls `D3DDevice_SetTexture`. Hooked: copy the
+    merged fetch words and texture pointer into the device's fetch slot.
+  - `0x827E0368`: fast shader-pair setter. Hooked (`FastShaderPair_hook`): it
+    writes the shaders into the device's SetVertexShader/SetPixelShader slots.
+  - `0x827E0710` (BeginVertices) is now a RAW hook that calls
+    `D3DDevice_BeginVertices_hook`.
+- Committed `ea2b208d` (shader bind fix) so the movie draws reached the renderer.
+- **Black movie frames root cause**: the game's sprite/shader-state cache
+  (`0x8235A568`, reached through `0x8235A708`, handle returned) stores a 20-byte
+  entry at `LoadU32(0x82CAC844) + 0x14F6C + handle*20`:
+  `+0`=hash, `+4`=8226BD20, `+8`=VS VA, `+12`=vertex declaration VA,
+  `+16`=PS VA. The game calls `0x8235A808(handle)` (which calls the fast shader
+  pair `0x827E0368`) and never calls `D3DDevice_SetVertexDeclaration` with the
+  movie declaration. Fix: in the `0x8235A808` RAW hook, read `entry+12` and call
+  `native::SetVertexDeclaration(native::DeviceAt(dev_va), decl)`.
+- Run 28: movie draws now use `decl=B0BF4CF0` (POSITION FLOAT3 o0, COLOR o12,
+  TEXCOORD FLOAT2 o16) and show the full-screen color Pixar logo FMV at 30 FPS.
+- Run 29: Pixar logo (27 s), Disney Interactive Studios logo (41 s, 43 FPS),
+  then the opening 3D cutscene in the warehouse at 30 FPS (55 s screenshot).
+- Run 30 (2 minutes): 300 game frames at 29.97 FPS, 544 draws, no fatal in the
+  log tail. Screenshots were captured but not viewed.
+
 ### Build state at this stop
 
-- Rebuilding the shader cache/GLSL package from the 5,164 containers
-  (`tools/cars2_build.py shaders`), then the Switch NRO with the shader-object
-  fix. Not yet rebuilt/tested with these fixes.
-- Committed and pushed `a0529c81` before this run (hook remap, boundary, build
-  fixes). Today's shader/object fixes are uncommitted.
+- Temporary diagnostic logs removed; the functional fixes above are kept.
+- Rebuilt and packaged the NRO; committed and pushed.
 - No game files in the repository.
 
 ## Open work, in order
 
-1. Finish the shader cache rebuild, rebuild/package the NRO with the new
-   Create*Shader object layout, and test in Eden. Expect the clone memcpy hang
-   and the `no shader container` errors to be gone; watch for the first real
-   draws and whether the screen shows the intro or UI.
-2. Find Cars 2's `D3DVertexShader_Bind` address and hook it if draws lack their
-   declaration/strides. Check the actual draw call count in the next log.
-3. Check any remaining missing-container captures (the runtime Flash shaders)
-   and add them to the cache if their hashes change.
-4. Bind input, file system paths, XAM and audio to the game's own calls.
-5. Test on the user's Eden emulator, then on the console.
-6. Commit/push the fixes once verified; make the repository public when the
-   user asks and the port is ready.
+1. User tests each new build. Check the title screen, menus and the first
+   playable scene.
+2. Fix any remaining rendering gaps (missing UI, textures, shaders) seen in
+   the title/menu/gameplay screens.
+3. Bind input, file system paths, XAM and audio to the game's own calls.
+4. Test on the user's Eden emulator, then on the console.
+5. Make the repository public when the user asks and the port is ready.
 
 ## Test plan
 
