@@ -185,6 +185,7 @@ REXCVAR_DEFINE_BOOL(renut_acted_census, true, "Renut",
                     "toml (each costs every draw: pgr4-nx measured ~1.4 % and ~0.4 % of its render thread). false: "
                     "no line")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+namespace renut { namespace gpu { std::atomic<bool> g_cars2_menu_diag{false}; } }
 // katamari-nx (2026-11-24, the collection screen's columns 2 and 4): the tiles set and the draws taken as one tile's.
 REXCVAR_DEFINE_INT32(katamari_diag_tiles, 0, "Katamari/Debug",
                      "Diagnostic: log this many tile sets (BeginTiling's rects) and draws PredicatedTile takes as one "
@@ -195,6 +196,13 @@ REXCVAR_DEFINE_STRING(banjo_renut_diag_blend_skip_exclude, "", "Banjo/Renut",
 REXCVAR_DEFINE_STRING(banjo_renut_diag_skip_shaders, "", "Banjo/Renut",
                       "Diagnostic: the draws of these vertex or pixel shaders (hex hashes, comma separated) are left "
                       "out, to find which draw paints something");
+// Cars 2 TEMP-DIAG (menu UI): renderer-level draw skip + log of UI-range shader draws.
+REXCVAR_DEFINE_STRING(cars2_rdiag_skip_vs, "", "Banjo/Debug",
+                      "Cars 2 TEMP-DIAG: the renderer leaves out draws whose device vertex shader is this (hex)");
+REXCVAR_DEFINE_STRING(cars2_rdiag_skip_ps, "", "Banjo/Debug",
+                      "Cars 2 TEMP-DIAG: the renderer leaves out draws whose device pixel shader is this (hex)");
+REXCVAR_DEFINE_INT32(cars2_rdiag_skip_prim, -1, "Banjo/Debug",
+                     "Cars 2 TEMP-DIAG: the renderer leaves out draws of this primitive type (-1 = none)");
 
 // banjo-nx (2026-10-20, from sa2-nx): see DrawStateLocked.
 REXCVAR_DEFINE_BOOL(banjo_renut_chain_reuse, true, "Banjo/Enhancements",
@@ -22978,6 +22986,45 @@ void EdramStencilFromColourLocked(const Targets &t) {
 }
 
 bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const ReplayConstants *replay) {
+  {  // Cars 2 TEMP-DIAG: renderer-level skip + UI-range draw log
+    const GuestDevice rd0(device_state);
+    if (rd0.valid()) {
+      static const std::string svs = REXCVAR_GET(cars2_rdiag_skip_vs);
+      static const std::string sps = REXCVAR_GET(cars2_rdiag_skip_ps);
+      const u32 skip_vs = svs.empty() ? 0u : u32(std::strtoul(svs.c_str(), nullptr, 16));
+      const u32 skip_ps = sps.empty() ? 0u : u32(std::strtoul(sps.c_str(), nullptr, 16));
+      const u32 vsva = rd0.U32(d3d::kDeviceOffsetVertexShader);
+      const u32 psva = rd0.U32(d3d::kDeviceOffsetPixelShader);
+      static const int32_t skip_prim = REXCVAR_GET(cars2_rdiag_skip_prim);
+      const bool ui = ((vsva >= 0x4C420000u && vsva < 0x4C460000u) || (psva >= 0x4C420000u && psva < 0x4C460000u)) &&
+                      !(vsva == 0x4C42D7D4u && psva == 0u);
+      const bool quad = call.primitive == 8u || call.primitive == 13u;
+      const bool menu_on = renut::gpu::g_cars2_menu_diag.load(std::memory_order_relaxed);
+      if (menu_on) {
+        static std::atomic<u32> logged_all{0};
+        if (logged_all.fetch_add(1) < 2500)
+          RGPU_INFO("RDALL vs={:08X} ps={:08X} prim={} count={} indexed={} base={} start={} upv={} upi={} stride={} decl={:08X}", vsva, psva,
+                    call.primitive, call.count, call.indexed ? 1 : 0, call.base_vertex, call.start_index,
+                    call.up_vertices ? 1 : 0, call.up_indices ? 1 : 0, call.up_stride,
+                    rd0.U32(d3d::kDeviceOffsetVertexDeclaration));
+      }
+      if (menu_on && (ui || quad)) {
+        static std::atomic<u32> logged{0};
+        if (logged.fetch_add(1) < 400)
+          RGPU_INFO("RDIAG vs={:08X} ps={:08X} prim={} count={} indexed={} base={} start={} upv={} upi={} stride={} decl={:08X}", vsva, psva,
+                    call.primitive, call.count, call.indexed ? 1 : 0, call.base_vertex, call.start_index,
+                    call.up_vertices ? 1 : 0, call.up_indices ? 1 : 0, call.up_stride,
+                    rd0.U32(d3d::kDeviceOffsetVertexDeclaration));
+      }
+      if (menu_on && ((skip_vs && vsva == skip_vs) || (skip_ps && psva == skip_ps) ||
+          (skip_prim >= 0 && call.primitive == u32(skip_prim)))) {
+        static std::atomic<u32> skipped{0};
+        if (skipped.fetch_add(1) < 8)
+          RGPU_INFO("RDSkip vs={:08X} ps={:08X} prim={} count={}", vsva, psva, call.primitive, call.count);
+        return true;
+      }
+    }
+  }
   ::renut::gpu::census::Scope census_scope(::renut::gpu::census::kDrawState);  // blur-nx (2026-11-17)
   if (TileTwinsDiagOn()) [[unlikely]]  // banjo-nx (2026-11-23): before the fast path, every draw
     NoteAnyTwin(device_state, call, replay);

@@ -16,8 +16,10 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <mutex>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
@@ -57,6 +59,8 @@ REXCVAR_DEFINE_BOOL(deadpool_up_min_vertex, true, "Banjo/Enhancements",
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 using namespace renut::gpu;
+
+namespace renut { namespace gpu { extern std::atomic<bool> g_cars2_menu_diag; } }
 
 // A float argument also takes the GPR (or stack) slot of its position, which
 // the marshaling does not skip: the u32 after each double in the hooks'
@@ -135,6 +139,13 @@ struct PendingConstPacket {
 std::mutex g_const_packets_mutex;
 std::vector<PendingConstPacket> g_const_packets;
 
+// TEMP-DIAG (Cars 2 menu text): menu flag, draw/constant logging and skip filters.
+std::atomic<bool> g_diag_menu_started{false};
+REXCVAR_DEFINE_STRING(cars2_diag_skip_vs, "", "Banjo/Debug", "TEMP-DIAG: skip menu draws with this vertex shader (hex)");
+REXCVAR_DEFINE_STRING(cars2_diag_skip_ps, "", "Banjo/Debug", "TEMP-DIAG: skip menu draws with this pixel shader (hex)");
+REXCVAR_DEFINE_STRING(cars2_diag_skip_decl, "", "Banjo/Debug", "TEMP-DIAG: skip menu draws with this vertex declaration (hex)");
+u32 DiagHex(const char *text) { return u32(std::strtoul(text ? text : "", nullptr, 16)); }
+
 void DrainConstPackets() {
   std::vector<PendingConstPacket> take;
   {
@@ -155,6 +166,18 @@ void DrainConstPackets() {
     u32 count = std::min(p.count, 256u - start);
     if (!count)
       continue;
+    if (g_diag_menu_started.load(std::memory_order_relaxed)) {
+      static std::atomic<u32> logged_pkts{0};
+      const u32 r22 = LoadU32(0x82C87A58u), r23 = LoadU32(0x82C87A5Cu);
+      if ((pixel && start == r22) || (!pixel && start == r23)) {
+        if (logged_pkts.fetch_add(1) < 16) {
+          u32 w[16];
+          for (u32 i = 0; i < 16; ++i) w[i] = LoadU32(p.payload + i * 4u);
+          RGPU_INFO("CPkt bank={} start={} (r22={} r23={}) count={} w={:08X} {:08X} {:08X} {:08X} | {:08X} {:08X} {:08X} {:08X} | {:08X} {:08X} {:08X} {:08X} | {:08X} {:08X} {:08X} {:08X}",
+                    p.bank, start, r22, r23, p.count, w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7], w[8], w[9], w[10], w[11], w[12], w[13], w[14], w[15]);
+        }
+      }
+    }
     auto *registers = pixel ? device->m_Constants.PixelShaderF : device->m_Constants.VertexShaderF;
     std::memcpy(registers[start], src, size_t(count) * 16u);
     uint64_t mask = 0;
@@ -192,6 +215,14 @@ void D3DDevice_DrawVertices_hook(u32 device, u32 primitive, u32 start_vertex, u3
     ++logged_dv;
     RGPU_INFO("DrawVertices dev={:08X} prim={} start={} count={} vs={:08X} ps={:08X}", device, primitive, start_vertex, vertex_count,
               LoadU32(device + d3d::kDeviceOffsetVertexShader), LoadU32(device + d3d::kDeviceOffsetPixelShader));
+  }
+  if (g_diag_menu_started.load(std::memory_order_relaxed)) {
+    static std::atomic<u32> logged_dv2{0};
+    if (logged_dv2.fetch_add(1) < 300) {
+      RGPU_INFO("DV2 prim={} start={} count={} vs={:08X} ps={:08X} decl={:08X}", primitive, start_vertex, vertex_count,
+                LoadU32(device + d3d::kDeviceOffsetVertexShader), LoadU32(device + d3d::kDeviceOffsetPixelShader),
+                LoadU32(device + d3d::kDeviceOffsetVertexDeclaration));
+    }
   }
   if (!Active())
     return;
@@ -265,6 +296,14 @@ void D3DDevice_DrawVerticesUP_hook(u32 device, u32 primitive, u32 vertex_count, 
     RGPU_INFO("DrawVerticesUP dev={:08X} prim={} count={} stride={} vs={:08X} ps={:08X}", device, primitive, vertex_count, stride,
               LoadU32(device + d3d::kDeviceOffsetVertexShader), LoadU32(device + d3d::kDeviceOffsetPixelShader));
   }
+  if (g_diag_menu_started.load(std::memory_order_relaxed)) {
+    static std::atomic<u32> logged_up2{0};
+    if (logged_up2.fetch_add(1) < 300) {
+      RGPU_INFO("DVUP2 prim={} count={} stride={} data={:08X} vs={:08X} ps={:08X} decl={:08X}", primitive, vertex_count, stride, data,
+                LoadU32(device + d3d::kDeviceOffsetVertexShader), LoadU32(device + d3d::kDeviceOffsetPixelShader),
+                LoadU32(device + d3d::kDeviceOffsetVertexDeclaration));
+    }
+  }
   if (!Active() || !data)
     return;
   DrawCall call;
@@ -325,6 +364,14 @@ u32 D3DDevice_BeginVertices_hook(u32 device, u32 primitive, u32 vertex_count, u3
               LoadU32(device + d3d::kDeviceOffsetVertexShader), LoadU32(device + d3d::kDeviceOffsetPixelShader),
               LoadU32(device + d3d::kDeviceOffsetVertexDeclaration), device + 0x3098u,
               LoadU32(device + 0x3098u + 52u), LoadU32(device + 0x3098u + 56u), LoadU32(device + 0x3098u + 60u));
+  }
+  if (g_diag_menu_started.load(std::memory_order_relaxed)) {
+    static std::atomic<u32> logged_bv2{0};
+    if (logged_bv2.fetch_add(1) < 300) {
+      RGPU_INFO("BV2 prim={} count={} stride={} vs={:08X} ps={:08X} decl={:08X}", primitive, vertex_count, stride,
+                LoadU32(device + d3d::kDeviceOffsetVertexShader), LoadU32(device + d3d::kDeviceOffsetPixelShader),
+                LoadU32(device + d3d::kDeviceOffsetVertexDeclaration));
+    }
   }
   const u64 bytes = u64(vertex_count) * stride;
   if (!bytes || bytes > VerticesScratchSize())
@@ -731,9 +778,9 @@ void D3DDevice_SetVertexShader_hook(u32 device, u32 shader) {
 void D3DDevice_SetPixelShader_hook(u32 device, u32 shader) {
   DrainConstPackets();
   static u32 logged = 0;
-  if (logged < 60) {
+  if (shader != 0 && shader != 0x40210BC0u && logged < 200) {
     ++logged;
-    RGPU_INFO("SetPixelShader dev={:08X} shader={:08X}", device, shader);
+    RGPU_INFO("SetPixelShaderReal dev={:08X} shader={:08X}", device, shader);
   }
   native::SetPixelShader(native::DeviceAt(device), shader);
 }
@@ -745,15 +792,53 @@ void D3DDevice_SetPixelShader_hook(u32 device, u32 shader) {
 // draw, so keep them in step here; the ring packets are not needed (the renderer replaces the
 // draw calls that would consume them).
 void FastShaderPair_hook(u32 device, u32 vertex_shader, u32 pixel_shader, u32, u32, u32, u32, u32) {
+  if (vertex_shader == 0x4C42D7D4u) {
+    g_diag_menu_started.store(true, std::memory_order_relaxed);
+    renut::gpu::g_cars2_menu_diag.store(true, std::memory_order_relaxed);
+  }
   DrainConstPackets();
   native::SetVertexShader(native::DeviceAt(device), vertex_shader);
+  // r5 == 0 is a depth-only pass (RB_MODECONTROL kDepthOnly, no PS written).
   native::SetPixelShader(native::DeviceAt(device), pixel_shader);
 }
 
 } // namespace
 
 BANJO_RENUT_HOOK(sub_827E11F8, D3DDevice_DrawVertices_hook);  // D3DDevice_DrawVertices  // katamari-nx: N&B sub_821FB880, signature 0.90 (next 0.77)  // cars2: 824D9D08->827E11F8
-BANJO_RENUT_HOOK(sub_827E1610, D3DDevice_DrawIndexedVertices_hook);  // D3DDevice_DrawIndexedVertices  // katamari-nx: N&B sub_8263F358, signature 0.87 (next 0.78)  // cars2: 824DA0F0->827E1610
+BANJO_RENUT_HOOK_RAW(sub_827E1610) {  // D3DDevice_DrawIndexedVertices
+  const u32 dev = ctx.r3.u32;
+  const u32 vs = LoadU32(dev + d3d::kDeviceOffsetVertexShader);
+  const u32 ps = LoadU32(dev + d3d::kDeviceOffsetPixelShader);
+  const u32 decl = LoadU32(dev + d3d::kDeviceOffsetVertexDeclaration);
+  if (g_diag_menu_started.load(std::memory_order_relaxed)) {
+    static const u32 skip_vs = DiagHex(REXCVAR_GET(cars2_diag_skip_vs).c_str());
+    static const u32 skip_ps = DiagHex(REXCVAR_GET(cars2_diag_skip_ps).c_str());
+    static const u32 skip_decl = DiagHex(REXCVAR_GET(cars2_diag_skip_decl).c_str());
+    if ((skip_vs && vs == skip_vs) || (skip_ps && ps == skip_ps) || (skip_decl && decl == skip_decl)) {
+      static std::atomic<u32> skipped{0};
+      if (skipped.fetch_add(1) < 4)
+        RGPU_INFO("DISkip lr={:08X} vs={:08X} ps={:08X} decl={:08X} count={}", u32(ctx.lr), vs, ps, decl, ctx.r7.u32);
+      return;
+    }
+    if (!(ps == 0 && vs == 0x4C42D7D4u)) {
+      static std::atomic<u32> logged_di2{0};
+      if (logged_di2.fetch_add(1) < 600) {
+        u32 texmask = 0;
+        for (u32 i = 0; i < d3d::kTextureFetchSlots; ++i)
+          if (LoadU32(dev + d3d::kDeviceOffsetTextures + i * 4u)) texmask |= 1u << i;
+        u32 stride[4] = {};
+        for (u32 i = 0; i < 4; ++i) stride[i] = LoadU32(dev + d3d::kDeviceOffsetStreamStrides + i) & 0xFFu;
+        RGPU_INFO("DI2 lr={:08X} prim={} base={} start={} count={} vs={:08X} ps={:08X} decl={:08X} s0={:08X}:{} s1={:08X}:{} s2={:08X}:{} s3={:08X}:{} tex={:X}",
+                  u32(ctx.lr), ctx.r4.u32, ctx.r5.u32, ctx.r6.u32, ctx.r7.u32, vs, ps, decl,
+                  LoadU32(dev + d3d::kDeviceOffsetStreamSources + 0), stride[0] * 4,
+                  LoadU32(dev + d3d::kDeviceOffsetStreamSources + 4), stride[1] * 4,
+                  LoadU32(dev + d3d::kDeviceOffsetStreamSources + 8), stride[2] * 4,
+                  LoadU32(dev + d3d::kDeviceOffsetStreamSources + 12), stride[3] * 4, texmask);
+      }
+    }
+  }
+  D3DDevice_DrawIndexedVertices_hook(dev, ctx.r4.u32, ctx.r5.u32, ctx.r6.u32, ctx.r7.u32);
+}
 BANJO_RENUT_UNHOOKED_HOOK(sub_824DA9C0, D3DDevice_DrawIndexedTessellatedVertices_hook);  // D3DDevice_DrawIndexedTessellatedVertices  // katamari-nx: N&B sub_821FF958, signature 0.86 (next 0.65)  // cars2: not hooked
 BANJO_RENUT_HOOK(sub_827E0BD0, D3DDevice_DrawVerticesUP_hook);  // D3DDevice_DrawVerticesUP  // katamari-nx: N&B sub_821FD698, D3DDevice_DrawVerticesUP: BeginVertices-style reserve, reads VerticesRingEnd +13428 (N&B +13444) and the flags +10940; sig 0.69/0.55  // cars2: 824D9758->827E0BD0
 BANJO_RENUT_UNHOOKED_HOOK(sub_8263F2B8, D3DDevice_DrawIndexedVerticesUP_hook);  // D3DDevice_DrawIndexedVerticesUP  // katamari-nx: not hooked (D3DDevice_DrawIndexedVerticesUP: no counterpart found (sig 0.32))
@@ -799,6 +884,14 @@ BANJO_RENUT_HOOK_RAW(sub_8232DFA8) {
     dev.SetW(native::off::TextureFetch + slot * 24u + i * 4u, words[i]);
   dev.SetW(native::off::Textures + slot * 4u, texture);
   dev.Dirty(3, uint64_t(1) << (31u - slot));
+  {
+    static std::atomic<u32> logged_tb{0};
+    if (g_diag_menu_started.load(std::memory_order_relaxed) && logged_tb.fetch_add(1) < 400) {
+      const u32 size_w = words[0] & 0xFFFFu, size_h = (words[0] >> 16) & 0xFFFFu;
+      RGPU_INFO("TexBind slot={} tex={:08X} w0={:08X} ({:X}x{:X} fmt={}) w1={:08X} w2={:08X} w3={:08X} w4={:08X} w5={:08X} lr={:08X}",
+                slot, texture, words[0], size_w + 1, size_h + 1, (words[0] >> 20) & 0x3Fu, words[1], words[2], words[3], words[4], words[5], u32(ctx.lr));
+    }
+  }
 }
 // asura-nx: HRESULT D3DDevice_BeginIndexedVertices(D3DDevice*, D3DPRIMITIVETYPE, INT BaseVertexIndex, UINT NumVertices,
 //     UINT IndexCount, D3DFORMAT IndexDataFormat, UINT VertexStreamZeroStride, void **ppIndexData, void **ppVertexData):
@@ -904,10 +997,34 @@ BANJO_RENUT_HOOK_RAW(sub_8235A808) {  // Cars 2 game shader-bind helper (handle 
     const u32 decl = gbase ? LoadU32(gbase + 0x14F6C + handle * 20 + 12) : 0;
     if (dev_va && decl)
       native::SetVertexDeclaration(native::DeviceAt(dev_va), decl);
+    static u32 logged_bind = 0;
+    if (gbase && g_diag_menu_started.load(std::memory_order_relaxed) && logged_bind < 300) {
+      const u32 entry = gbase + 0x14F6C + handle * 20;
+      const u32 evs = LoadU32(entry + 8);
+      const u32 eps = LoadU32(entry + 16);
+      {
+        ++logged_bind;
+        RGPU_INFO("GameBindMenu lr={:08X} handle={} vs={:08X} decl={:08X} ps={:08X} dev={:08X} devvs={:08X} devps={:08X}",
+                  u32(ctx.lr), handle, evs, LoadU32(entry + 12), eps, dev_va,
+                  dev_va ? LoadU32(dev_va + d3d::kDeviceOffsetVertexShader) : 0,
+                  dev_va ? LoadU32(dev_va + d3d::kDeviceOffsetPixelShader) : 0);
+      }
+    }
   }
   ::banjo::renut_gpu::PreservedNonVolatiles banjo_keep_(ctx);
   __imp__sub_8235A808(ctx, base);
 }
-BANJO_RENUT_HOOK(sub_827E0368, FastShaderPair_hook);  // Cars 2 fast shader-pair setter (called by 0x8235A808)
+BANJO_RENUT_HOOK_RAW(sub_827E0368) {  // Cars 2 fast shader-pair setter (called by 0x8235A808)
+  static u32 logged_fsp = 0;
+  static bool fsp_menu_seen = false;
+  if (!fsp_menu_seen && ctx.r4.u32 == 0x4C42D7D4u) fsp_menu_seen = true;
+  const u32 fsp_pre_vs = LoadU32(ctx.r3.u32 + d3d::kDeviceOffsetVertexShader);
+  const u32 fsp_pre_ps = LoadU32(ctx.r3.u32 + d3d::kDeviceOffsetPixelShader);
+  if (fsp_menu_seen && logged_fsp < 250) {
+    ++logged_fsp;
+    RGPU_INFO("FSPSeq lr={:08X} vs={:08X} ps={:08X} preps={:08X}", u32(ctx.lr), ctx.r4.u32, ctx.r5.u32, fsp_pre_ps);
+  }
+  FastShaderPair_hook(ctx.r3.u32, ctx.r4.u32, ctx.r5.u32, ctx.r6.u32, ctx.r7.u32, ctx.r8.u32, ctx.r9.u32, ctx.r10.u32);
+}
 BANJO_RENUT_HOOK(sub_827E7C98, D3DDevice_SetVertexShader_hook);  // D3DDevice_SetVertexShader  // katamari-nx: N&B sub_821F90D8, signature 0.87 (next 0.75)  // cars2: 824D4930->827E7C98
 BANJO_RENUT_HOOK(sub_827E7AD8, D3DDevice_SetPixelShader_hook);  // D3DDevice_SetPixelShader  // katamari-nx: N&B sub_821F58A8, signature 0.85 (next 0.73)  // cars2: 824D4630->827E7AD8
