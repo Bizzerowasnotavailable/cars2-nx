@@ -24,6 +24,7 @@
 #include <cfenv>  // ssasr-nx (2026-12-01): PushPreshaderLocked's rounding mode
 #include <cmath>
 #include <condition_variable>
+#include <cstdio>
 #include <cstring>
 #include <limits>
 #include <map>
@@ -186,6 +187,7 @@ REXCVAR_DEFINE_BOOL(renut_acted_census, true, "Renut",
                     "no line")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 namespace renut { namespace gpu { std::atomic<bool> g_cars2_menu_diag{false}; } }
+extern "C" void Cars2DiagDumpVertexRing();
 // katamari-nx (2026-11-24, the collection screen's columns 2 and 4): the tiles set and the draws taken as one tile's.
 REXCVAR_DEFINE_INT32(katamari_diag_tiles, 0, "Katamari/Debug",
                      "Diagnostic: log this many tile sets (BeginTiling's rects) and draws PredicatedTile takes as one "
@@ -203,6 +205,14 @@ REXCVAR_DEFINE_STRING(cars2_rdiag_skip_ps, "", "Banjo/Debug",
                       "Cars 2 TEMP-DIAG: the renderer leaves out draws whose device pixel shader is this (hex)");
 REXCVAR_DEFINE_INT32(cars2_rdiag_skip_prim, -1, "Banjo/Debug",
                      "Cars 2 TEMP-DIAG: the renderer leaves out draws of this primitive type (-1 = none)");
+REXCVAR_DEFINE_INT32(cars2_rdiag_skip_bv, 0, "Banjo/Debug",
+                     "Cars 2 TEMP-DIAG: leave out every BeginVertices draw while the menu is active (1 = on)");
+REXCVAR_DEFINE_INT32(cars2_rdiag_skip_bvidx, -1, "Banjo/Debug",
+                     "Cars 2 TEMP-DIAG: leave out only the Nth menu BeginVertices draw (-1 = off)");
+REXCVAR_DEFINE_INT32(cars2_rdiag_skip_seq_from, -1, "Banjo/Debug",
+                     "Cars 2 TEMP-DIAG: leave out menu draws with sequence number >= this (-1 = off)");
+REXCVAR_DEFINE_INT32(cars2_rdiag_skip_seq_to, -1, "Banjo/Debug",
+                     "Cars 2 TEMP-DIAG: with skip_seq_from, leave out sequence numbers <= this (-1 = no upper bound)");
 
 // banjo-nx (2026-10-20, from sa2-nx): see DrawStateLocked.
 REXCVAR_DEFINE_BOOL(banjo_renut_chain_reuse, true, "Banjo/Enhancements",
@@ -22996,17 +23006,94 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
       const u32 vsva = rd0.U32(d3d::kDeviceOffsetVertexShader);
       const u32 psva = rd0.U32(d3d::kDeviceOffsetPixelShader);
       static const int32_t skip_prim = REXCVAR_GET(cars2_rdiag_skip_prim);
+      static const int32_t skip_bv = REXCVAR_GET(cars2_rdiag_skip_bv);
+      static const int32_t skip_bvidx = REXCVAR_GET(cars2_rdiag_skip_bvidx);
       const bool ui = ((vsva >= 0x4C420000u && vsva < 0x4C460000u) || (psva >= 0x4C420000u && psva < 0x4C460000u)) &&
                       !(vsva == 0x4C42D7D4u && psva == 0u);
       const bool quad = call.primitive == 8u || call.primitive == 13u;
       const bool menu_on = renut::gpu::g_cars2_menu_diag.load(std::memory_order_relaxed);
+      static std::atomic<u32> seq_all{0};
+      const u32 seq_v = menu_on ? seq_all.fetch_add(1, std::memory_order_relaxed) : 0u;
       if (menu_on) {
-        static std::atomic<u32> logged_all{0};
-        if (logged_all.fetch_add(1) < 2500)
-          RGPU_INFO("RDALL vs={:08X} ps={:08X} prim={} count={} indexed={} base={} start={} upv={} upi={} stride={} decl={:08X}", vsva, psva,
+        static const int32_t skip_from = REXCVAR_GET(cars2_rdiag_skip_seq_from);
+        static const int32_t skip_to = REXCVAR_GET(cars2_rdiag_skip_seq_to);
+        if (skip_from >= 0 && int32_t(seq_v) >= skip_from && (skip_to < 0 || int32_t(seq_v) <= skip_to)) {
+          static std::atomic<u32> skipped_seq{0};
+          if (skipped_seq.fetch_add(1) < 12)
+            RGPU_INFO("RDQSkip seq={} vs={:08X} ps={:08X} prim={}", seq_v, vsva, psva, call.primitive);
+          return true;
+        }
+      }
+      if (menu_on && call.up_vertices) {  // Cars 2 TEMP-DIAG: the menu BeginVertices draws
+        static std::atomic<u32> bvseq{0};
+        const u32 seq = bvseq.fetch_add(1, std::memory_order_relaxed);
+        if (seq < 40) {
+          const u32 stride = call.up_stride;
+          const u32 n = std::min<u32>(call.up_vertex_count, 8u);
+          const u32 nw = std::min<u32>(stride / 4u, 7u);
+          RGPU_INFO("BVX seq={} vs={:08X} ps={:08X} prim={} count={} stride={} upn={} decl={:08X}", seq, vsva, psva,
+                    call.primitive, call.count, stride, call.up_vertex_count,
+                    rd0.U32(d3d::kDeviceOffsetVertexDeclaration));
+          for (u32 t = 0; t < 8; ++t) {
+            const u32 tex = rd0.U32(d3d::kDeviceOffsetTextures + t * 4u);
+            const u32 base = 0x480u + t * 24u;
+            u32 fw[6];
+            for (u32 i = 0; i < 6; ++i) fw[i] = rd0.U32(base + i * 4u);
+            if (tex || fw[0] || fw[1])
+              RGPU_INFO("BVXT seq={} slot={} tex={:08X} w={:08X} {:08X} {:08X} {:08X} {:08X} {:08X}", seq, t, tex,
+                        fw[0], fw[1], fw[2], fw[3], fw[4], fw[5]);
+          }
+          for (u32 i = 0; i < n; ++i) {
+            u32 w[7] = {};
+            for (u32 j = 0; j < nw; ++j) {
+              const u8 *p = call.up_vertices + i * stride + j * 4u;
+              w[j] = (u32(p[0]) << 24) | (u32(p[1]) << 16) | (u32(p[2]) << 8) | u32(p[3]);
+            }
+            RGPU_INFO("BVXV seq={} i={} w={:08X} {:08X} {:08X} {:08X} {:08X} {:08X} {:08X}", seq, i, w[0], w[1], w[2],
+                      w[3], w[4], w[5], w[6]);
+          }
+        }
+        if (skip_bv || (skip_bvidx >= 0 && i32(seq) == skip_bvidx)) {
+          static std::atomic<u32> skipped_bv{0};
+          if (skipped_bv.fetch_add(1) < 8)
+            RGPU_INFO("RDBSkip seq={} vs={:08X} ps={:08X} prim={} count={}", seq, vsva, psva, call.primitive,
+                      call.count);
+          return true;
+        }
+      }
+      if (menu_on) {
+        if (seq_v < 3000)
+          RGPU_INFO("RDALL n={} vs={:08X} ps={:08X} prim={} count={} indexed={} base={} start={} upv={} upi={} stride={} decl={:08X}", seq_v, vsva, psva,
                     call.primitive, call.count, call.indexed ? 1 : 0, call.base_vertex, call.start_index,
                     call.up_vertices ? 1 : 0, call.up_indices ? 1 : 0, call.up_stride,
                     rd0.U32(d3d::kDeviceOffsetVertexDeclaration));
+        static std::mutex cv_mu;
+        static std::deque<std::string> cv_ring;
+        static bool cv_dumped = false;
+        if (!cv_dumped) {
+          if (vsva == 0x4D656C70u) {
+            auto W = [&rd0](u32 reg, u32 comp) { return rd0.U32(0x480u + 0x300u + reg * 16u + comp * 4u); };
+            char buf[400];
+            std::snprintf(buf, sizeof(buf),
+                          "RDCVS n=%u count=%u c0=%08X %08X %08X %08X c1=%08X %08X %08X %08X c2=%08X %08X %08X %08X c3=%08X %08X %08X %08X",
+                          seq_v, call.count, W(0,0), W(0,1), W(0,2), W(0,3), W(1,0), W(1,1), W(1,2), W(1,3), W(2,0), W(2,1), W(2,2), W(2,3),
+                          W(3,0), W(3,1), W(3,2), W(3,3));
+            std::lock_guard<std::mutex> lk(cv_mu);
+            cv_ring.push_back(buf);
+            while (cv_ring.size() > 34) cv_ring.pop_front();
+          } else if (vsva != 0x4D580D74u) {
+            std::deque<std::string> out;
+            {
+              std::lock_guard<std::mutex> lk(cv_mu);
+              if (!cv_ring.empty()) {
+                cv_dumped = true;
+                out.swap(cv_ring);
+              }
+            }
+            for (auto &s : out) RGPU_INFO("{} n={}", s, seq_v);
+            if (!out.empty()) Cars2DiagDumpVertexRing();
+          }
+        }
       }
       if (menu_on && (ui || quad)) {
         static std::atomic<u32> logged{0};

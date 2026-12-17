@@ -42,8 +42,37 @@
 #include "renut_engine/gpu/render/textures.h"  // port 618: NoteResolvedTextureVa
 #include "renut_engine/gpu/backend/video.h"
 #include "profiler/profiler.h"  // katamari-nx: the frame boundary at Present
+#include "renut_engine/gpu/banjo_renut_tuning.h"
 #include <atomic>
+#include <deque>
 #include <rex/cvar.h>
+
+namespace cars2diag {
+struct VBlock {
+  u32 prim = 0, count = 0, stride = 0, vs = 0, ps = 0;
+  std::vector<u32> v;
+};
+std::mutex g_vring_mu;
+std::deque<VBlock> g_vring;
+bool g_vring_dumped = false;
+}  // namespace cars2diag
+
+extern "C" void Cars2DiagDumpVertexRing() {
+  std::deque<cars2diag::VBlock> blocks;
+  {
+    std::lock_guard<std::mutex> lk(cars2diag::g_vring_mu);
+    cars2diag::g_vring_dumped = true;
+    blocks.swap(cars2diag::g_vring);
+  }
+  u32 k = 0;
+  for (auto &b : blocks) {
+    RGPU_INFO("DVTAIL k={} prim={} count={} stride={} vs={:08X} ps={:08X}", k, b.prim, b.count, b.stride, b.vs, b.ps);
+    for (size_t i = 0; i + 7 <= b.v.size(); i += 7)
+      RGPU_INFO("DVTAILV k={} i={} w={:08X} {:08X} {:08X} {:08X} {:08X} {:08X} {:08X}", k, (u32)(i / 7), b.v[i], b.v[i + 1], b.v[i + 2],
+                b.v[i + 3], b.v[i + 4], b.v[i + 5], b.v[i + 6]);
+    ++k;
+  }
+}
 
 // deadpool-nx (2026-11-17, its checkpoint 8c90b5ca): D3DDevice_DrawIndexedVerticesUP below.
 // Port 441 (Theft4-NX's R3: one inline draw's vertices fit in 1 MiB in GTA IV, whose guest physical memory is short).
@@ -168,13 +197,13 @@ void DrainConstPackets() {
       continue;
     if (g_diag_menu_started.load(std::memory_order_relaxed)) {
       static std::atomic<u32> logged_pkts{0};
-      const u32 r22 = LoadU32(0x82C87A58u), r23 = LoadU32(0x82C87A5Cu);
-      if ((pixel && start == r22) || (!pixel && start == r23)) {
-        if (logged_pkts.fetch_add(1) < 16) {
-          u32 w[16];
-          for (u32 i = 0; i < 16; ++i) w[i] = LoadU32(p.payload + i * 4u);
-          RGPU_INFO("CPkt bank={} start={} (r22={} r23={}) count={} w={:08X} {:08X} {:08X} {:08X} | {:08X} {:08X} {:08X} {:08X} | {:08X} {:08X} {:08X} {:08X} | {:08X} {:08X} {:08X} {:08X}",
-                    p.bank, start, r22, r23, p.count, w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7], w[8], w[9], w[10], w[11], w[12], w[13], w[14], w[15]);
+      if (logged_pkts.fetch_add(1) < 400) {
+        RGPU_INFO("CPkth bank={} start={} count={}", p.bank, start, p.count);
+        const u32 regs = std::min(count, 48u);
+        for (u32 i = 0; i < regs; ++i) {
+          u32 w[4];
+          for (u32 j = 0; j < 4; ++j) w[j] = LoadU32(p.payload + (i * 4u + j) * 4u);
+          RGPU_INFO("CPktR bank={} reg={} w={:08X} {:08X} {:08X} {:08X}", p.bank, start + i, w[0], w[1], w[2], w[3]);
         }
       }
     }
@@ -290,6 +319,67 @@ void D3DDevice_DrawIndexedTessellatedVertices_hook(u32 device, u32 primitive, u3
 void D3DDevice_DrawVerticesUP_hook(u32 device, u32 primitive, u32 vertex_count, u32 data,
                                    u32 stride) {
   DrainConstPackets();
+  {
+    static std::atomic<u32> logged_up0{0};
+    if (logged_up0.fetch_add(1) < 6000) {
+      const u32 vs = LoadU32(device + d3d::kDeviceOffsetVertexShader);
+      const u32 ps = LoadU32(device + d3d::kDeviceOffsetPixelShader);
+      const u32 decl = LoadU32(device + d3d::kDeviceOffsetVertexDeclaration);
+      RGPU_INFO("DVUP0 prim={} count={} stride={} data={:08X} vs={:08X} ps={:08X} decl={:08X}", primitive, vertex_count, stride, data, vs, ps, decl);
+      if (vs == 0x4D656C70u && ps == 0x4D657E30u && vertex_count >= 150) {
+        static std::atomic<bool> atlas_dumped{false};
+        if (!atlas_dumped.exchange(true)) {
+          u32 fw[6];
+          for (u32 i = 0; i < 6; ++i) fw[i] = LoadU32(device + 0x480u + i * 4u);
+          const u32 texva = LoadU32(device + d3d::kDeviceOffsetTextures);
+          const u32 base = (fw[1] >> 12) << 12;
+          RGPU_INFO("ATLASDUMP texva={:08X} fw={:08X} {:08X} {:08X} {:08X} {:08X} {:08X} base={:08X}", texva, fw[0], fw[1], fw[2], fw[3], fw[4],
+                    fw[5], base);
+          if (base >= 0x1000u && base < 0x1E000000u) {
+            const u8 *src = GuestPhysicalPtr<const u8>(base);
+            const std::string path = banjo::renut_gpu::NextToExecutable("cars2_atlas.r8").string();
+            if (FILE *f = std::fopen(path.c_str(), "wb")) {
+              std::fwrite(src, 1, 1024u * 512u, f);
+              std::fclose(f);
+            }
+          }
+        }
+      }
+      if (vs == 0x4D656C70u && stride == 28 && data && vertex_count > 0 && vertex_count <= 300) {
+        bool keep = false;
+        {
+          std::lock_guard<std::mutex> lk(cars2diag::g_vring_mu);
+          keep = !cars2diag::g_vring_dumped;
+        }
+        if (keep) {
+          cars2diag::VBlock b;
+          b.prim = primitive; b.count = vertex_count; b.stride = stride; b.vs = vs; b.ps = ps;
+          b.v.resize((size_t)vertex_count * 7u);
+          for (u32 i = 0; i < vertex_count * 7u; ++i) b.v[i] = LoadU32(data + i * 4u);
+          std::lock_guard<std::mutex> lk(cars2diag::g_vring_mu);
+          if (!cars2diag::g_vring_dumped) {
+            cars2diag::g_vring.push_back(std::move(b));
+            while (cars2diag::g_vring.size() > 34) cars2diag::g_vring.pop_front();
+          }
+        }
+      }
+      static std::atomic<u32> dumped_up{0};
+      const u32 di = dumped_up.fetch_add(1);
+      const bool full_up = (di == 5 || di == 11 || di == 13);
+      if (di < 40 && data && stride == 28) {
+        const u32 n = std::min<u32>(vertex_count, full_up ? 300u : 8u);
+        for (u32 i = 0; i < n; ++i) {
+          u32 w[7] = {};
+          for (u32 j = 0; j < 7; ++j) w[j] = LoadU32(data + i * stride + j * 4u);
+          RGPU_INFO("DVUPV d={} i={} w={:08X} {:08X} {:08X} {:08X} {:08X} {:08X} {:08X}", di, i, w[0], w[1], w[2], w[3], w[4], w[5], w[6]);
+        }
+      }
+      if (!g_diag_menu_started.load(std::memory_order_relaxed)) {
+        g_diag_menu_started.store(true, std::memory_order_relaxed);
+        renut::gpu::g_cars2_menu_diag.store(true, std::memory_order_relaxed);
+      }
+    }
+  }
   static u32 logged_up = 0;
   if (logged_up < 4 && Active()) {
     ++logged_up;

@@ -916,7 +916,7 @@ void RegisterGuestShader(u32 shader_va, u32 physical_va, bool pixel) {
   const uint64_t hash = HashShaderContainer(container.data());
   {
     static u32 logged_reg = 0;
-    if (logged_reg < 120) {
+    if (logged_reg < 900) {
       ++logged_reg;
       RGPU_INFO("RegisterGuestShader {} obj={:08X} hash={:016X}", pixel ? "ps" : "vs", shader_va, hash);
     }
