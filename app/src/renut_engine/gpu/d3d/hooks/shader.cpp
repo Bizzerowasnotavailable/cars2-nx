@@ -916,7 +916,7 @@ void RegisterGuestShader(u32 shader_va, u32 physical_va, bool pixel) {
   const uint64_t hash = HashShaderContainer(container.data());
   {
     static u32 logged_reg = 0;
-    if (logged_reg < 900) {
+    if (logged_reg < 120) {
       ++logged_reg;
       RGPU_INFO("RegisterGuestShader {} obj={:08X} hash={:016X}", pixel ? "ps" : "vs", shader_va, hash);
     }
@@ -993,7 +993,7 @@ void XGRegisterVertexShader_hook(u32 shader, u32 physical) {
     word(bind) = 0xFFFFFFFFu;
   }
   static u32 logged_vs = 0;
-  if (logged_vs < 300) {
+  if (logged_vs < 20) {
     ++logged_vs;
     RGPU_INFO("XGRegisterVertexShader shader={:08X} physical={:08X}", shader, physical);
   }
@@ -1012,7 +1012,7 @@ void XGRegisterPixelShader_hook(u32 shader, u32 physical) {
   words[5] = 0xFFFF0000u;   // BaseFlush
   words[6] = physical;      // the physical part (+0x18)
   static u32 logged_ps = 0;
-  if (logged_ps < 300) {
+  if (logged_ps < 20) {
     ++logged_ps;
     RGPU_INFO("XGRegisterPixelShader shader={:08X} physical={:08X}", shader, physical);
   }

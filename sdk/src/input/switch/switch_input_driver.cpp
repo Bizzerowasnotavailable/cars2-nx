@@ -1201,21 +1201,6 @@ void SwitchInputDriver::Poll(size_t index) {
   }
 
   uint64_t held = padGetButtons(&slot.pad);
-  // TEMP-DIAG autoskip: tap Plus every 1.2 s for the first 90 s so test runs skip the cutscene.
-  {
-    static const int64_t t0 = std::chrono::duration_cast<std::chrono::nanoseconds>(
-                                  std::chrono::steady_clock::now().time_since_epoch()).count();
-    const int64_t now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
-                               std::chrono::steady_clock::now().time_since_epoch()).count();
-    const int64_t ms = (now_ns - t0) / 1000000;
-    const uint64_t raw = held;
-    if (ms < 100000 && (ms % 800) < 250) held |= HidNpadButton_A | HidNpadButton_B | HidNpadButton_Plus;
-    static int64_t last_log_ms = -1000;
-    if (index == 0 && ms - last_log_ms >= 500) {
-      last_log_ms = ms;
-      REXLOG_INFO("AUTOSKIP idx={} ms={} raw={:X} held={:X}", index, ms, raw, held);
-    }
-  }
   HidAnalogStickState left = padGetStickPos(&slot.pad, 0);
   HidAnalogStickState right = padGetStickPos(&slot.pad, 1);
   if (slot.wait_applet_release) {  // port 694: see Slot::wait_applet_release

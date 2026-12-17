@@ -21,10 +21,8 @@
 #include <algorithm>
 #include <atomic>
 #include <bit>
-#include <cstdio>
 #include <cstring>
 #include <mutex>
-#include "renut_engine/gpu/banjo_renut_tuning.h"
 #include <unordered_set>
 // ilomilo-nx (2026-11-25): ilomilo_physical_census
 #include <chrono>
@@ -874,40 +872,6 @@ void ReadBackResolvedForLock(u32 texture) {
               readback->height, tiled ? "tiled" : "linear", layout.pitch_texels, endian, readback->words[0], outside);
 }
 
-// Cars 2 TEMP-DIAG: the 1024x512 R8 UI font atlas: who locks/unlocks it and what it holds.
-static std::atomic<u32> atlas_diag_logged{0};
-static void AtlasDiag(const char *tag, u32 texture, u32 x0 = 0, u32 x1 = 0, u32 x2 = 0) {
-  if (!texture)
-    return;
-  const u32 d1 = LoadU32(texture + 0x20), d2 = LoadU32(texture + 0x24);
-  if ((d1 & 0x3F) != 2 || (d2 & 0x1FFF) != 1023 || ((d2 >> 13) & 0x1FFF) != 511)
-    return;
-  const u32 base = d3d::CpuToGpuAddress(d1 & ~0xFFFu) & ~0xFFFu;
-  const u8 *p = (base >= 0x1000u && base < 0x1E000000u) ? GuestPhysicalPtr<const u8>(base) : nullptr;
-  u32 sum = 0, nz = 0;
-  if (p)
-    for (u32 i = 0; i < 1024u * 512u; ++i) {
-      sum += p[i];
-      nz += p[i] != 0;
-    }
-  const u32 idx = atlas_diag_logged.fetch_add(1, std::memory_order_relaxed);
-  if (idx < 40)
-    RGPU_INFO("ATLASDIAG {} tex={:08X} base={:08X} sum={} nonzero={} h7={:08X} h8={:08X} h9={:08X} h10={:08X} h11={:08X} h12={:08X} x0={:08X} x1={:08X} x2={:08X}", tag,
-              texture, base, sum, nz, LoadU32(texture + 0x1C), d1, d2, LoadU32(texture + 0x28), LoadU32(texture + 0x2C),
-              LoadU32(texture + 0x30), x0, x1, x2);
-  if (p && nz > 0) {
-    static std::atomic<u32> dumped{0};
-    if (dumped.fetch_add(1, std::memory_order_relaxed) < 6) {
-      const std::string path =
-          banjo::renut_gpu::NextToExecutable(fmt::format("cars2_atlas_{}_{}.r8", tag, idx)).string();
-      if (FILE *f = std::fopen(path.c_str(), "wb")) {
-        std::fwrite(p, 1, 1024u * 512u, f);
-        std::fclose(f);
-      }
-    }
-  }
-}
-
 // D3D::LockSurface(D3DBaseTexture*, ArrayIndex, Level, Flags, DWORD *pAddress,
 //     DWORD *pRowPitch, DWORD *pSliceBytes, DWORD *pTailOffset) [0x8263E420]:
 // the row pitch reported is per row of blocks. (The first release had an
@@ -926,8 +890,6 @@ void LockSurface(u32 texture, u32 slice, u32 level, u32 flags, u32 &address, u32
   address = LockResource(texture, level, dword1 & ~0xFFFu, LoadU32(texture + 0x30) & ~0xFFFu,
                          sub.address - sub.tail_offset, sub.level_bytes, flags) +
             sub.tail_offset;
-  if (level == 0 && slice == 0)
-    AtlasDiag("lock", texture, sub.row_pitch, row_pitch, flags);
 }
 
 void D3D_LockSurface_hook(u32 texture, u32 slice, u32 level, u32 flags, mapped_u32 address,
@@ -1038,7 +1000,6 @@ void D3D_UnlockResource_hook(u32 resource, u32 /*base_address*/, u32 mip_address
   // surface (the types LockResource notes ranges for); every unlock is noted for the textures' check as before.
   const auto *r = GuestPtr<const be_u32>(resource);
   const u32 type = r ? u32(r[0]) & 0xF : 0u;
-  AtlasDiag("unlock", resource);
   NoteTextureUnlocked(resource, type == 3 || type == 4);
 }
 
@@ -1770,10 +1731,6 @@ u32 D3DDevice_CreateTexture_hook(u32 width, u32 height, u32 depth, u32 levels, u
   auto *t = GuestPtr<be_u32>(header);
   t[8] = (u32(t[8]) & 0xFFFu) | (base & ~0xFFFu);
   t[12] = (mips & ~0xFFFu) | (u32(t[12]) & 0xFFFu);
-  if (format == 2u || (width == 1024u && height == 512u)) {
-    RGPU_INFO("CT w={} h={} depth={} levels={} usage={:08X} fmt={} type={} header={:08X} base_cpu={:08X} base_size={} h={:08X} {:08X} {:08X} {:08X} {:08X} {:08X}", width, height,
-              depth, levels, usage, format, type, header, base, base_size, u32(t[7]), u32(t[8]), u32(t[9]), u32(t[10]), u32(t[11]), u32(t[12]));
-  }
   if (UnleashedCensusOn())
     NoteHookResource(header, 3);  // banjo-nx (2026-10-26)
   return header;

@@ -10,7 +10,7 @@ disk speed for the build.
 You must supply your own legally obtained Xbox 360 disc image. Everything made
 from it stays on your computer.
 
-## Status (2026-12-15)
+## Status (2026-12-17)
 
 | Part | State |
 | --- | --- |
@@ -18,13 +18,48 @@ from it stays on your computer.
 | Host tools (`python tools/cars2_build.py host`) | Works: base SDK generator, SPIRV-Cross, uam, glslangValidator, XenosRecomp, DXC binaries |
 | ReXGlue code generation | Works: 355 files from the base SDK generator, image dump, all post-codegen passes run |
 | Shaders | Works: 1,208 shader containers dumped from the disc's `.tfx` effects, 1,208 compiled, 0 failed; deko3d GLSL + SPIR-V caches built |
-| First Switch NRO | Built: `app/out/switch/cars2-nx.nro` (75,301,156 bytes), staged in `out/package/`; **waiting for the Eden boot test** |
-| Game layer (D3D hooks, input, files, audio) | **Not finished.** The base's Direct3D hook layer is still bound to Beautiful Katamari's function addresses. Until Cars 2's own addresses are found and bound, the NRO is a boot test only and cannot render or play the game. |
-| Eden test | Waiting for the user's result |
+| Switch NRO | Built: `app/out/switch/cars2-nx.nro`, staged in `out/package/` |
+| Game layer (D3D hooks, input, files, audio) | The base's Direct3D hooks and Cars 2's private fast paths are bound to Cars 2's functions. The game boots, plays the intro movies and the opening cutscene, and draws the loading screen with legible text. The screen stops when the first gameplay frame is drawn after the loading screen. |
+| Eden test | Runs: logo movies, cutscene and loading screen seen; gameplay not reached yet |
 
 This is an early port, not a playable release. The goal is to match the
 original game logic 1:1 by recompiling the game's own code, never by guessing
 what the game does.
+
+## Progress
+
+**13 of 20 milestones complete (65%).** The port boots, plays the intro and
+renders the UI text. The next milestone is the first gameplay frame after the
+loading screen.
+
+```text
+█████████████░░░░░░░  65%   (13 of 20 milestones)
+```
+
+| # | Milestone | State |
+|---|-----------|:-----:|
+| 1 | Repository layout and no game files | ✅ done |
+| 2 | Rust disc reader and verifier (`cars2ctl`) | ✅ done |
+| 3 | Host tools (SDK generator, SPIRV-Cross, uam, glslang, XenosRecomp, DXC) | ✅ done |
+| 4 | ReXGlue code generation (355 files) and post-codegen passes | ✅ done |
+| 5 | Shader dump: 1,208 containers, 1,208 compiled, 0 failed | ✅ done |
+| 6 | First Switch NRO (`cars2-nx.nro`) and SD package | ✅ done |
+| 7 | Game boots in Eden: fibers, threads and the first render frame | ✅ done |
+| 8 | Cars 2 D3D device hooks and private fast paths bound | ✅ done |
+| 9 | Pixar and Disney logo movies | ✅ done |
+| 10 | Opening 3D cutscene with subtitles | ✅ done |
+| 11 | Flash UI shapes (cyan frame, loading panel) | ✅ done |
+| 12 | UI font atlas and loading screen text | ✅ done |
+| 13 | Main menu and level select | 🔲 not started |
+| 14 | First gameplay frame after the loading screen | 🔲 not started |
+| 15 | Gameplay: driving, missions, garage | 🔲 not started |
+| 16 | Save files and settings | 🔲 not started |
+| 17 | Switch input in menus and gameplay | 🟡 partial |
+| 18 | Audio: XMA music, speech and effects | 🟡 partial |
+| 19 | Real Switch hardware test | 🔲 not started |
+| 20 | Documentation (README, JOURNEY, build guide) | ✅ done |
+
+Detailed notes and logs live in [JOURNEY.md](JOURNEY.md).
 
 ## What is in the repository
 

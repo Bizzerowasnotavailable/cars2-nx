@@ -303,21 +303,66 @@ Tools: ReXGlue SDK, the renut ultimate base (deko3d), and Rust disc tooling.
   hook before storing them in the device fetch slot.
 - Rebuilt and packaged; waiting for the user's test.
 
+### Menu text: the format table (2026-12-17)
+
+- The loading/menu UI drew its cyan frame and shapes, but its text was
+  dashes: the 1024x512 R8 font atlas (created by `D3DDevice_CreateTexture`,
+  written by the game's CPU through lock/unlock, read by the UI shaders
+  `4D656C70` / `4D657F60` / `4D657E30`) held only short gradient dashes.
+  Every glyph row was written with a stride of 12,928 (`0x3280`) bytes
+  instead of 1024.
+- Cause: `FormatBitsPerPixel` in `gpu/d3d/hooks/resource.cpp` read the
+  format table at `0x820FA9D0`, a Katamari address. In Cars 2 that address
+  holds the text "pedMedia...", so format 2 (R8) reported 101 bpp. The
+  atlas got row pitch `0x3280` and base size `0x650000`, and the lock
+  reported `0x3280` to the game.
+- Fix: point `kFormatTable` at Cars 2's own table `0x82002BE8` (the same
+  address `d3d_native_state.cpp` already uses). The table was read in a
+  run: format 2 = `0x2008` (8 bpp), 3 = `0x2010` (16), 6 = `0x3020` (32),
+  matching the static bits-per-pixel table.
+- Verified: with the fix the lock pitch is `0x400`, the base size is 524,288
+  (`0x80000`), and the loading screen draws legible text ("LOADING",
+  "C.H.R.O.M.E. Training Facility", the description and the hint line).
+- Commits: `8de8f551` (the fix with the temporary diagnostics in place) and
+  the next commit (all temporary diagnostics removed: draw/constant/shader/
+  atlas logs and the input autoskip).
+
+### Clean build after the fix (2026-12-17)
+
+- The clean build (no diagnostics, no input autoskip) plays the intro normally
+  in Eden: Pixar logo, Disney logo, the warehouse cutscene with Finn
+  McMissile, the street chase, the helicopter scene and Lightning McQueen's
+  scene, all at 30 FPS with subtitles.
+- Then the loading screen for "C.H.R.O.M.E. Training Facility" appears with
+  legible text, and the game stops when the first gameplay frame is drawn
+  (about 3 minutes after launch). Log signature: flash frame 6290, resolve
+  destination `4D5E3DB4` dropped, first texture of format 26
+  (16_16_16_16), "nvservices: a GPU submission of 200 gpfifo entries, the
+  most so far", then no more renderer or latency logs (the present counter
+  stops; the audio threads keep running).
+- With the temporary diagnostics and the input autoskip the same stop came
+  about 41 s after launch (the autoskip skipped the cutscenes). So the
+  diagnostics did not cause it.
+- Open: find what blocks at that first gameplay frame.
+
 ### Build state at this stop
 
-- Temporary diagnostic logs removed; the functional fixes above are kept.
+- Temporary diagnostic logs and the input autoskip are removed.
+- On top of `24562a34` the only change is the format table fix in
+  `resource.cpp`.
 - Rebuilt and packaged the NRO; committed and pushed.
 - No game files in the repository.
 
 ## Open work, in order
 
-1. User tests each new build. Check the title screen, menus and the first
-   playable scene.
-2. Fix any remaining rendering gaps (missing UI, textures, shaders) seen in
-   the title/menu/gameplay screens.
-3. Bind input, file system paths, XAM and audio to the game's own calls.
-4. Test on the user's Eden emulator, then on the console.
-5. Make the repository public when the user asks and the port is ready.
+1. Find the stop at the first gameplay frame after the loading screen
+   (see "Clean build after the fix").
+2. Check the main menu / level select and the first playable level.
+3. Fix any remaining rendering gaps (textures, shaders) seen in menus and
+   gameplay.
+4. Check audio (XMA music, speech, effects) and save files.
+5. Test on the user's Eden emulator, then on the console.
+6. Make the repository public when the user asks and the port is ready.
 
 ## Test plan
 
