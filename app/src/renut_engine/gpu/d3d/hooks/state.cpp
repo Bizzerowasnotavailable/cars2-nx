@@ -816,6 +816,38 @@ u32 OcclusionSamples(u32 query, u32 fallback) {
   return samples;
 }
 
+// Cars 2 (2026-12-18): the game's own ZPD sample-count ring (its occlusion checks, not D3DQuery_Issue). The renderer's
+// thread (r_renderThread) creates a resource of 4096 32-byte sample-count blocks at thread context +616 (0x8235B168 ->
+// 0x827E3C80), fills every word with D3D's 0xFFFFFEED sentinel at the start of each frame (0x8235B1D8 -> 0x827E25F8 ->
+// 0x827E1AB8), and for each check calls 0x827E23B0: it emits an EVENT_WRITE_ZPD-style event whose RB_SAMPLE_COUNT_ADDR
+// is the next block's GPU address, advances the ring's cursor +36 and block address +52, and returns the block's index.
+// 0x8235EEA0 waits for the last block's ZPass_A to leave the sentinel (0x827E2610), then for each check subtracts
+// ZPass_A+ZPass_B (LE u32s at +16 and +20) of its block and the block before it (the GPU's free-running depth-sample
+// counters; the difference is the check's passed samples), and resets the ring. Renut reads the game's ring packets
+// only where its own hooks see them, so no block was ever written: the render thread spun for ever at the first
+// gameplay frame (first frame with these checks). Answer each check the way 0x827E23B0's GPU would with fake occlusion
+// counts (the base's kQueryFakeSamples = 1000 samples passed): Total_A and ZPass_A hold a growing count, so adjacent
+// blocks differ by 1000 samples and no sentinel word is left.
+namespace {
+std::atomic<u32> g_zpd_samples{0};
+}  // namespace
+void AnswerZpdIssue(u32 ring_va) {
+  const auto *ring = GuestPtr<const be_u32>(ring_va);
+  if (!ring)
+    return;
+  const u32 slot = u32(ring[13]);                          // +52: CPU address of this call's first block
+  const u32 blocks = std::clamp<u32>(u32(ring[7]), 1, 8);  // +28: blocks of a call (1 in the game's ring)
+  for (u32 i = 0; i < blocks; ++i) {
+    u8 *block = GuestPtr<u8>(slot + i * 32);
+    if (!block)
+      continue;
+    const u32 samples = g_zpd_samples.fetch_add(kQueryFakeSamples, std::memory_order_relaxed) + kQueryFakeSamples;
+    std::memset(block, 0, 32);
+    QueryLe(block + 0, samples);   // Total_A
+    QueryLe(block + 16, samples);  // ZPass_A
+  }
+}
+
 bool AnswerOcclusionQuery(u32 query) {
   if (!banjo::renut_gpu::OcclusionQueriesOn())
     return false;
@@ -929,6 +961,16 @@ void GpuLoadShaderConstantF4Pointer(u32 device_va, u32 pixel, u32 start, u32 cou
     renut_gpu_load_constants_original_##subroutine(device, pixel, start, count, buffer, offset);                    \
   }                                                                                                                 \
   BANJO_RENUT_HOOK(subroutine, renut_gpu_load_constants_##subroutine)
+
+// Cars 2's ZPD sample-count check (0x827E23B0; see AnswerZpdIssue). After the game's own call (which writes the ring
+// event and advances the ring), answer the block(s) its GPU write would have filled. Without this hook the game's
+// render thread (r_renderThread) spins for ever in 0x827E2610 at the first gameplay frame.
+BANJO_RENUT_HOOK_RAW(sub_827E23B0) {
+  const u32 ring = ctx.r3.u32;
+  ::banjo::renut_gpu::PreservedNonVolatiles banjo_keep_(ctx);
+  __imp__sub_827E23B0(ctx, base);
+  ::renut::gpu::native::AnswerZpdIssue(ring);
+}
 
 // Render states, by their index in N&B's table (off_82E506F0).
 BANJO_RENUT_HOOK(sub_827DCCF8, SetRenderStateHook<10>);  // D3DDevice_SetRenderState_ZEnable  // katamari-nx: N&B sub_82635740, render state 10 setter (state tables, this game index 10)  // cars2: 824DC2F8->827DCCF8

@@ -33,6 +33,7 @@
 #include "renut_engine/gpu/render/draw.h"
 #include "renut_engine/gpu/guest/guest_memory.h"
 #include "renut_engine/gpu/guest/guest_records.h"
+#include "renut_engine/gpu/guest/resources.h"
 #include "renut_engine/gpu/log.h"
 #include "renut_engine/gpu/backend/queued.h"
 #include "renut_engine/gpu/backend/render_thread.h"
@@ -799,6 +800,89 @@ BANJO_RENUT_HOOK_RAW(sub_8232DFA8) {
     dev.SetW(native::off::TextureFetch + slot * 24u + i * 4u, words[i]);
   dev.SetW(native::off::Textures + slot * 4u, texture);
   dev.Dirty(3, uint64_t(1) << (31u - slot));
+}
+// Cars 2's stream fetch packet helper (0x827DFF88): writes a ring SET_CONSTANT packet (type 0x2D00)
+// with the vertex fetch constants (address, size; two words each) of up to three streams from
+// stream r4, read from up to three D3DVertexBuffer headers (Format at +0x18). The game never calls
+// D3DDevice_SetStreamSource, so the device's vertex fetch constants keep their reset value and the
+// 3D draws read no vertex data. Mirror the six words of the packet into the device's constants,
+// the stream sources, and the stream strides (from the device's bound vertex declaration: the
+// game's declarations pack one vertex per stream, and the shader cache has no strides).
+namespace {
+u32 DeclElementBytes(u32 type) {
+  switch (type & 0x3Fu) {  // Xenos vertex format (render/vertex_format.cpp GetFormatInfo)
+  case 6: case 7: case 16: case 17: case 25: case 31: case 33: case 36:
+    return 4;
+  case 26: case 32: case 34: case 37:
+    return 8;
+  case 57:
+    return 12;
+  case 35: case 38:
+    return 16;
+  default:
+    return 0;
+  }
+}
+}  // namespace
+BANJO_RENUT_HOOK_RAW(sub_827DFF88) {
+  const u32 device_va = ctx.r3.u32;
+  const u32 stream = ctx.r4.u32;
+  const u32 vb1 = ctx.r5.u32, vb2 = ctx.r7.u32, vb3 = ctx.r9.u32;
+  ::banjo::renut_gpu::PreservedNonVolatiles banjo_keep_(ctx);
+  const u32 ring_before = device_va ? LoadU32(device_va + native::off::Ring) : 0;
+  __imp__sub_827DFF88(ctx, base);
+  if (!device_va || !ring_before || stream >= 16)
+    return;
+  native::Device dev = native::DeviceAt(device_va);
+  if (!dev)
+    return;
+  u32 words[6];
+  for (u32 i = 0; i < 6; ++i)
+    words[i] = LoadU32(ring_before + 12u + i * 4u);
+  const u32 first = ((95u - stream) / 3u) * 3u;
+  for (u32 j = 0; j < 3; ++j) {
+    const u32 index = first + j;
+    if (index < d3d::kFirstVertexFetchIndex || index > 95)
+      continue;
+    const u32 slot = index - d3d::kFirstVertexFetchIndex;
+    dev.SetW(native::off::VertexFetch + slot * 8u, words[j * 2]);
+    dev.SetW(native::off::VertexFetch + slot * 8u + 4u, words[j * 2 + 1]);
+    dev.Dirty(3, uint64_t(1) << (31u - index / 3u));
+  }
+  // Stream sources: GetStreamSource reads the vertex buffer header's CPU base and size from them.
+  const u32 vbs[3] = {vb1, vb2, vb3};
+  for (u32 j = 0; j < 3; ++j) {
+    const u32 s = stream + j;
+    if (s < 16 && vbs[j])
+      dev.SetW(native::off::StreamSources + s * 4u, vbs[j]);
+  }
+  // Stream strides: from the bound declaration's elements per stream (packed vertex).
+  const u32 decl_va = dev.W(d3d::kDeviceOffsetVertexDeclaration);
+  const auto *decl = FindRecord<VertexDeclarationRecord>(decl_va, RecordKind::VertexDeclaration);
+  for (u32 j = 0; j < 3; ++j) {
+    const u32 s = stream + j;
+    if (s >= 16)
+      continue;
+    u32 stride = 0;
+    if (decl) {
+      stride = decl->layout.streams[s].guest_vertex_bytes;
+      if (!stride) {
+        for (const GuestVertexElement &e : decl->elements) {
+          if (u32(e.Stream) != s)
+            continue;
+          const u32 bytes = DeclElementBytes(u32(e.Type));
+          if (bytes)
+            stride = std::max(stride, u32(e.Offset) + bytes);
+        }
+      }
+    }
+    if (!vbs[j])
+      continue;
+    if (stride && stride <= 1020 && (stride & 3u) == 0) {
+      dev.SetB(native::off::StreamStrides + s, u8(stride / 4u));
+      dev.Dirty(2, 0x80000);
+    }
+  }
 }
 // asura-nx: HRESULT D3DDevice_BeginIndexedVertices(D3DDevice*, D3DPRIMITIVETYPE, INT BaseVertexIndex, UINT NumVertices,
 //     UINT IndexCount, D3DFORMAT IndexDataFormat, UINT VertexStreamZeroStride, void **ppIndexData, void **ppVertexData):

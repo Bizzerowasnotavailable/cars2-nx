@@ -353,16 +353,94 @@ Tools: ReXGlue SDK, the renut ultimate base (deko3d), and Rust disc tooling.
 - Rebuilt and packaged the NRO; committed and pushed.
 - No game files in the repository.
 
+## 2026-12-18/19
+
+### First gameplay frame: the ZPD sample-count ring
+
+- With the format table fix the game stopped at the first gameplay frame: the
+  render thread spun for ever in `0x827E2610`.
+- Cause: the game's own ZPD sample-count ring, not `D3DQuery_Issue`. The render
+  thread creates 4096 32-byte blocks at thread context +616 (`0x8235B168` ->
+  `0x827E3C80`), fills every word with D3D's `0xFFFFFEED` sentinel each frame
+  (`0x8235B1D8` -> `0x827E25F8` -> `0x827E1AB8`), and for each check calls
+  `0x827E23B0`: it writes a ring event and advances the ring. `0x8235EEA0`
+  waits for the last block's ZPass_A to leave the sentinel (`0x827E2610`),
+  then subtracts ZPass_A+ZPass_B of adjacent blocks.
+- Fix: hook `0x827E23B0` (RAW, `AnswerZpdIssue` in `hooks/state.cpp`). After
+  the game's call, answer each block the way the GPU would: zero it, write a
+  growing count (1000 samples a check) to Total_A (+0) and ZPass_A (+16).
+  Adjacent blocks then differ by 1000 samples and no sentinel word is left.
+- Result: the game no longer stops at the first gameplay frame. The frontend
+  world loads (`assets\worlds\frontend.zip`, `hollyfrontend.tszip`) and the
+  title screen appears: the "Press START / (c) 2011 Disney/Pixar" text on a
+  black background. Pressing Start skips the intro FMV to it.
+
+### 3D vertex streams (still black)
+
+- Every 3D draw read an empty vertex fetch (`fetch 95` words `00000001
+  00000000`). Cars 2 never calls `D3DDevice_SetStreamSource`: it calls
+  `0x8232DF38` -> runtime `0x827DFF88`, which writes a ring SET_CONSTANT
+  packet (type 0x2D00) with three vertex fetch pairs (address, size).
+- The `0x827DFF88` hook never ran because `tools/direct_calls.py` had
+  rewritten the call at `0x8232DF90` to `__imp__sub_827DFF88`, which skips the
+  hook (`tools/hook_bypass_check.py` reported the bypass). Fix: reran
+  `python tools/direct_calls.py --redo` (now 363 hooked addresses, 0
+  bypassed; `app/generated/renut_recomp.97.cpp` calls `sub_827DFF88`). The
+  generated tree is not committed: rerun `--redo` and check
+  `hook_bypass_check.py` after adding or moving hooks.
+- New hook `sub_827DFF88` in `hooks/draw.cpp`: after the original call, read
+  the six payload words at `ring_before+12` and mirror them into the device's
+  vertex fetch constants (fetch index 95-stream, first = ((95-stream)/3)*3),
+  set `StreamSources` from r5/r7/r9 (the three vertex buffer objects), and set
+  `StreamStrides` from the device's bound vertex declaration
+  (`layout.streams[s].guest_vertex_bytes`, fallback per-element sizes).
+- Verified with `banjo_renut_diag_stream_dump_vs`: the title's draws
+  (`vs 5AD88E1E61591946`, declaration `B0BF3670`) now convert real vertices.
+  Stream 0: POSITION `32_32_32_FLOAT` + TEXCOORD0 `16_16`, stride 16 (e.g.
+  position (-18.28, 41.80, 0.001)). Stream 1: NORMAL `10_11_11` (expanded to
+  float4) + COLOR0 `8_8_8_8`, stride 8 (normal (0.796, -0.603, 0, 1)).
+- The vertex and pixel shader float constants of the title draws are valid
+  (logged `[vsconst]`/`[psconst]`): the vertex shader reads a projection
+  matrix (rows 1.358, 2.41421, -1.00001, -0.1) and the pixel shader reads
+  non-zero parameters. The `0x827DFF00` constant packet hook and the
+  `0x827E0368`/`0x8235A808` shader/declaration hooks work for these draws.
+- The title screen is still black behind the text. The title frame has 1282
+  draws: shadow depth-only passes, the scene into a 1280x720
+  `16_16_16_16_FLOAT` target `B0BF1DF0`, bloom/downsample passes, and a
+  composite into `B0BF02F0` (8_8_8_8). GPU time is 2.28 ms a frame; the render
+  thread takes 73 ms a frame. Open: which pass loses the 3D scene. The
+  screenshots of intermediate targets (`banjo_renut_diag_show_texture`) were
+  taken but not yet viewed.
+- Speed problem: the fetch size word the game writes is `0x13FFFFFE` (size
+  field `0x3FFFFFC` = 64 MB - 4, endian 2) for every stream. The renderer
+  takes it as the stream's size (`vertex_count = size / stride` = 4,194,303
+  vertices) and checks about 1.3 GB of stream data per 10 s, so the title runs
+  at 1.5 fps. Open: clamp the vertex range to the index buffer's maximum
+  index (or the draw's vertex count) for these streams.
+
+### Build state at this stop
+
+- Temporary diagnostics removed: `[fetch88]` logs in `hooks/draw.cpp` and the
+  `renut_diag_vs_constants` log in `render/draw.cpp`.
+- Committed and pushed: the ZPD hook (`hooks/state.cpp`) and the `0x827DFF88`
+  stream hook (`hooks/draw.cpp`, with `guest/resources.h`), plus this log and
+  README.
+- Clean NRO rebuilt and staged. The user playtests the NROs from now on.
+- No game files in the repository.
+
 ## Open work, in order
 
-1. Find the stop at the first gameplay frame after the loading screen
-   (see "Clean build after the fix").
-2. Check the main menu / level select and the first playable level.
-3. Fix any remaining rendering gaps (textures, shaders) seen in menus and
+1. Find why the title's 3D scene renders black (vertices and constants are
+   valid; compare the intermediate targets with
+   `banjo_renut_diag_show_texture`).
+2. Fix the 1.5 fps title frame: the fetch size word reads 64 MB, so the
+   renderer checks about 1.3 GB of stream data per 10 s.
+3. Check the main menu / level select and the first playable level.
+4. Fix any remaining rendering gaps (textures, shaders) seen in menus and
    gameplay.
-4. Check audio (XMA music, speech, effects) and save files.
-5. Test on the user's Eden emulator, then on the console.
-6. Make the repository public when the user asks and the port is ready.
+5. Check audio (XMA music, speech, effects) and save files.
+6. Test on the console.
+7. Make the repository public when the user asks and the port is ready.
 
 ## Test plan
 
