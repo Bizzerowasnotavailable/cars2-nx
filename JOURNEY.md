@@ -456,20 +456,55 @@ Tools: ReXGlue SDK, the renut ultimate base (deko3d), and Rust disc tooling.
   shader's 36-46. Non-zero in the guest state: the upload is at fault; zero:
   the game's writes or their mirror are. NRO: `cars2-nx-constdiag.nro`.
 
+### The constants are valid and pushed; the title after the diagnostics (2026-12-19)
+
+- The user's run 112 (clean toml, the old `cars2-nx.nro` with the `[fetch88]`
+  log): the "Press START" title loads, the screen is black, 1.7-2.3 fps (19-24
+  game frames per 10 s), render thread 42-72 ms a frame, GPU 0.05-0.3 ms a
+  frame, about 1,250 draws a frame; the XMA audio data arrives late (up to
+  1.2 s), so the audio is choppy; 64 `[flash]` drop warnings.
+- Run 113 (the `constdiag` NRO, my own Eden run with the diagnostic cvars in
+  `cars2.toml`): the guest device holds valid values at every register the
+  title's shaders read: `D852B92F6AE73E99` c25..c97 (c94 = (0.225 0 0.2 0.2),
+  c96 = (0.054965 0.054965 0.0549717 0), c97 = (1 0 0 0)), `7F07F7B6AA89F5EF`
+  c64 = (0.1 10000 -99999 100000). Bug found and fixed: the time slots of the
+  constant diagnostics were one shared static, so `[vsconst]` never logged in
+  run 113; now each cvar has its own slots.
+- Run 114 (`[vsconst]` working): vertex shader `5AD88E1E61591946` c36..c46 is
+  valid too (c36/c37 = 0, the UV scroll speeds). Screenshots of the title with
+  `banjo_renut_diag_show_texture`: the frame is black, the linearize target
+  `4D5E39F4` is solid cyan (clamped), the scene resolve `4D5E3A44` is black,
+  `4D5DFA70` is yellow: the same as run 109, so the values do not change the
+  result.
+- Run 115 (a temporary `[pushg]` log in `PushFloatConstantsGroups`): the
+  float constant pushes at the title carry the groups at registers 64 and up
+  with the right values (e.g. PS group 16: (0.1 10000 -99999 100000), pending
+  all groups, not tracked). So the group model and the push input are right.
+  Open: whether the shader reads the pushed values (the PS uniform buffer
+  binding at slot 1, next to the push) or whether the sampled depth in the
+  linearize shader is out of range.
+- The push log is removed again; the constant diagnostics (list form and
+  `renut_diag_vs_constants`) stay. The clean NRO is rebuilt as `cars2-nx.nro`
+  in the SD folder (the `constdiag` NROs are removed); `cars2.toml` is clean.
+
 ## Open work, in order
 
-1. Find why the title's 3D scene renders black: the pixel shader float
-   constants at registers 64 and above (scene `v94`, `v96`, linearize `v64`)
-   read as zero; check the guest device values with `renut_diag_ps_constants`
-   / `renut_diag_vs_constants`, then fix that pass.
-2. Fix the 1.5 fps title frame: the fetch size word reads 64 MB, so the
-   renderer checks about 1.3 GB of stream data per 10 s.
+1. Find why the title's 3D scene renders black: the scene pixel shaders'
+   float constants (registers 64 and up) are valid in the guest state and
+   pushed with the right values, yet the linearize target `4D5E39F4` stays
+   clamped and the scene resolve `4D5E3A44` black. Next: check the PS uniform
+   buffer binding at slot 1 against the push order, and try
+   `renut_constants_by_group = false`; also check the sampled depth value in
+   the linearize shader.
+2. Fix the 2 fps title frame: the fetch size word reads 64 MB, so the
+   renderer checks about 1.3 GB of stream data per 10 s; the XMA audio is
+   choppy because its data arrives late.
 3. Check the main menu / level select and the first playable level.
 4. Fix any remaining rendering gaps (textures, shaders) seen in menus and
    gameplay.
 5. Check audio (XMA music, speech, effects) and save files.
 6. Test on the console.
-7. Make the repository public when the user asks and the port is ready.
+7. Repository made public (2026-12-19).
 
 ## Test plan
 

@@ -16420,7 +16420,7 @@ struct ConstantDiagSpec {
 std::vector<ConstantDiagSpec> ParseConstantDiagSpecs(const char *cvar, const std::string &v) {
   std::vector<ConstantDiagSpec> out;
   bool bad = false;
-  for (size_t pos = 0; pos < v.size();) {
+  for (size_t pos = 0; pos < v.size() && out.size() < 64;) {  // 64: the caller's time slots
     const size_t comma = v.find(',', pos);
     const size_t end = comma == std::string::npos ? v.size() : comma;
     if (end > pos) {
@@ -16463,11 +16463,10 @@ std::string FormatConstantRange(const FloatConstants &constants, u32 first, u32 
   }
   return line;
 }
-// banjo-nx (2026-12-19): one matching spec's time slot of a list (each spec logs every 5 s on its own).
-bool ConstantDiagDue(const std::vector<ConstantDiagSpec> &specs, size_t index) {
-  static auto next = std::vector<std::chrono::steady_clock::time_point>();
-  if (next.size() < specs.size())
-    next.resize(specs.size());
+// banjo-nx (2026-12-19): one matching spec's time slot of a list (each spec logs every 5 s on its own; each cvar has
+// its own slots).
+template <size_t N>
+bool ConstantDiagDue(std::array<std::chrono::steady_clock::time_point, N> &next, size_t index) {
   const auto now = std::chrono::steady_clock::now();
   if (now < next[index])
     return false;
@@ -16478,10 +16477,11 @@ void LogPsConstants(const ShaderRecord *ps, const FloatConstants &constants, con
                     const TextureFetch *fetches, const GuestDevice &device) {
   static const std::vector<ConstantDiagSpec> specs =
       ParseConstantDiagSpecs("renut_diag_ps_constants", REXCVAR_GET(renut_diag_ps_constants));
+  static auto next = std::array<std::chrono::steady_clock::time_point, 64>{};
   if (!ps || specs.empty())
     return;
   const auto it = std::find_if(specs.begin(), specs.end(), [&](const ConstantDiagSpec &s) { return s.hash == ps->hash; });
-  if (it == specs.end() || !ConstantDiagDue(specs, size_t(it - specs.begin())))
+  if (it == specs.end() || !ConstantDiagDue(next, size_t(it - specs.begin())))
     return;
   const ConstantDiagSpec &spec = *it;
   RGPU_INFO("[psconst] ps {:016X}:{}", spec.hash, FormatConstantRange(constants, spec.first, spec.last));
@@ -16505,10 +16505,11 @@ void LogPsConstants(const ShaderRecord *ps, const FloatConstants &constants, con
 void LogVsConstants(const ShaderRecord *vs, const FloatConstants &constants) {
   static const std::vector<ConstantDiagSpec> specs =
       ParseConstantDiagSpecs("renut_diag_vs_constants", REXCVAR_GET(renut_diag_vs_constants));
+  static auto next = std::array<std::chrono::steady_clock::time_point, 64>{};
   if (!vs || specs.empty())
     return;
   const auto it = std::find_if(specs.begin(), specs.end(), [&](const ConstantDiagSpec &s) { return s.hash == vs->hash; });
-  if (it == specs.end() || !ConstantDiagDue(specs, size_t(it - specs.begin())))
+  if (it == specs.end() || !ConstantDiagDue(next, size_t(it - specs.begin())))
     return;
   RGPU_INFO("[vsconst] vs {:016X}:{}", it->hash, FormatConstantRange(constants, it->first, it->last));
 }
