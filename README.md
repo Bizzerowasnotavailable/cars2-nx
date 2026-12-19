@@ -19,7 +19,7 @@ from it stays on your computer.
 | ReXGlue code generation | Works: 355 files from the base SDK generator, image dump, all post-codegen passes run |
 | Shaders | Works: 1,208 shader containers dumped from the disc's `.tfx` effects, 1,208 compiled, 0 failed; deko3d GLSL + SPIR-V caches built |
 | Switch NRO | Built: `app/out/switch/cars2-nx.nro`, staged in `out/package/` |
-| Game layer (D3D hooks, input, files, audio) | The base's Direct3D hooks and Cars 2's private fast paths are bound to Cars 2's functions. The game boots, plays the intro movies and the opening cutscene, draws the loading screen and the title screen text ("Press START"), and answers the game's own occlusion ring. The title's 3D scene draws with valid vertex streams and shader constants but renders black. |
+| Game layer (D3D hooks, input, files, audio) | The base's Direct3D hooks and Cars 2's private fast paths are bound to Cars 2's functions. The game boots, plays the intro movies and the opening cutscene, draws the loading screen and the title screen text ("Press START"), and answers the game's own occlusion ring. The title's 3D scene draws with valid vertex streams but renders black (the pixel shaders' float constants at registers 64 and above are still to check). |
 | Eden test | Runs: logo movies, cutscene, loading screen text and title screen text seen; the 3D scene is still black |
 
 This is an early port, not a playable release. The goal is to match the

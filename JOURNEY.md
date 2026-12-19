@@ -428,11 +428,40 @@ Tools: ReXGlue SDK, the renut ultimate base (deko3d), and Rust disc tooling.
 - Clean NRO rebuilt and staged. The user playtests the NROs from now on.
 - No game files in the repository.
 
+### Title's 3D scene black: which pass loses it (2026-12-19)
+
+- Viewed the `banjo_renut_diag_show_texture` screenshots (run 109, frame
+  2509): the scene resolve `4D5E3A44` and the composite `4D5E39A4` are black;
+  the UI text draws after them. The linearize target `4D5E39F4` (1280x720
+  `32_FLOAT`, draw 408, before the scene) is solid `FLT_MAX` (white; cyan with
+  the clamp census): it is `clamp(1 / ((1 - depth) * v64.z + v64.w))` of pixel
+  shader `7F07F7B6AA89F5EF`, so pixel shader constant register 64 is zero (or
+  the depth is 1 and `v64.w` is 0).
+- The scene draws (719..1115, 1280x720 7e3 target `B0BF1DF0`, GEQUAL, no depth
+  write) use pixel shaders `D852B92F6AE73E99`, `6138E64A16C8340A` and
+  `7DA542E3A81624B4`; all three read pixel shader float constants at registers
+  94 and 96..108. `D852B92F6AE73E99` outputs `material * v94.x` (with
+  `v96.xyz`, `v97.x`), so zero there gives black. Vertex shader
+  `5AD88E1E61591946` reads only registers 1, 20-23, 36, 37, 40-42, 44-46.
+- The `[psconst]`/`[vsconst]` dumps of run 109 were valid, but only covered
+  registers 0-15 (PS) and 0-23 (VS), so "the constants are valid" was never
+  checked for the registers the scene shaders read (64 and above).
+- Read and found correct: the `0x827DFF00` hook that copies the payload into
+  the device's constants, the group model (`UsedGroups`, `MakeGroupSummary`,
+  `PushFloatConstantsGroups`, offsets) and the uniform bindings (0 = VS, 1 =
+  PS, 2 = shared).
+- Next: with `renut_diag_ps_constants` (now a comma-separated `HASH:FIRST-LAST`
+  list) and the new `renut_diag_vs_constants`, dump the scene pixel shader's
+  registers 25-97, the linearize pixel shader's 60-70 and the scene vertex
+  shader's 36-46. Non-zero in the guest state: the upload is at fault; zero:
+  the game's writes or their mirror are. NRO: `cars2-nx-constdiag.nro`.
+
 ## Open work, in order
 
-1. Find why the title's 3D scene renders black (vertices and constants are
-   valid; compare the intermediate targets with
-   `banjo_renut_diag_show_texture`).
+1. Find why the title's 3D scene renders black: the pixel shader float
+   constants at registers 64 and above (scene `v94`, `v96`, linearize `v64`)
+   read as zero; check the guest device values with `renut_diag_ps_constants`
+   / `renut_diag_vs_constants`, then fix that pass.
 2. Fix the 1.5 fps title frame: the fetch size word reads 64 MB, so the
    renderer checks about 1.3 GB of stream data per 10 s.
 3. Check the main menu / level select and the first playable level.

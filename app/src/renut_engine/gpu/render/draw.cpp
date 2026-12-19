@@ -136,8 +136,15 @@ REXCVAR_DEFINE_STRING(banjo_renut_diag_stream_dump_vs, "", "Banjo/Renut",
 REXCVAR_DEFINE_STRING(renut_diag_ps_constants, "", "Renut",
                       "Diagnostic: \"HASH:FIRST-LAST\" logs every 5 s the float constants FIRST..LAST (0-255) the draws "
                       "of pixel shader HASH (hex) read, as the game wrote them ([psconst]), then that shader's texture "
-                      "slots as the draw binds them ([pstex]); empty: off. While set, every draw takes the full path, "
-                      "as with the draw log (slower: not for timing runs)")
+                      "slots as the draw binds them ([pstex]); a comma-separated list gives several shaders. "
+                      "Empty: off. While set, every draw takes the full path, as with the draw log (slower: not for "
+                      "timing runs)")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// banjo-nx (2026-12-19, the title's black 3D scene): the vertex stage's side of renut_diag_ps_constants.
+REXCVAR_DEFINE_STRING(renut_diag_vs_constants, "", "Renut",
+                      "Diagnostic: \"HASH:FIRST-LAST\" (comma-separated list) logs every 5 s the float constants "
+                      "FIRST..LAST (0-255) the draws of vertex shader HASH (hex) read, as the game wrote them "
+                      "([vsconst]); empty: off. While set, every draw takes the full path (slower: not for timing runs)")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_INT32(banjo_renut_diag_draw_log_s, 0, "Banjo/Renut",
                      "Diagnostic: this many seconds after the first draw, log every draw of the next two frames "
@@ -16404,37 +16411,46 @@ bool DrawLogFrameLocked(uint64_t frame) {
 // banjo_renut_diag_show_texture takes), the fetch constant's base, format, size and exponent adjust, and the words the
 // host put in the shared constants for the slot (texture_indices[0], sampler_indices). The same line on the PC and the
 // console says whether the game hands both renderers the same parameters. A spec that cannot be read: off, said once.
-void LogPsConstants(const ShaderRecord *ps, const FloatConstants &constants, const SharedConstants &sc,
-                    const TextureFetch *fetches, const GuestDevice &device) {
-  struct Spec {
-    uint64_t hash = 0;
-    u32 first = 0, last = 0;
-  };
-  static const Spec spec = [] {
-    Spec out;
-    const std::string v = REXCVAR_GET(renut_diag_ps_constants);
-    const size_t colon = v.find(':');
-    const size_t dash = colon == std::string::npos ? std::string::npos : v.find('-', colon);
-    if (colon != std::string::npos && dash != std::string::npos) {
-      out.hash = std::strtoull(v.substr(0, colon).c_str(), nullptr, 16);
-      out.first = u32(std::strtoul(v.substr(colon + 1, dash - colon - 1).c_str(), nullptr, 10));
-      out.last = std::min(u32(std::strtoul(v.substr(dash + 1).c_str(), nullptr, 10)), 255u);
+// banjo-nx (2026-12-19): a spec list of the constant diagnostics above ("HASH:FIRST-LAST", comma separated); a bad
+// entry drops the whole list, said once. Empty: off.
+struct ConstantDiagSpec {
+  uint64_t hash = 0;
+  u32 first = 0, last = 0;
+};
+std::vector<ConstantDiagSpec> ParseConstantDiagSpecs(const char *cvar, const std::string &v) {
+  std::vector<ConstantDiagSpec> out;
+  bool bad = false;
+  for (size_t pos = 0; pos < v.size();) {
+    const size_t comma = v.find(',', pos);
+    const size_t end = comma == std::string::npos ? v.size() : comma;
+    if (end > pos) {
+      ConstantDiagSpec s;
+      const size_t colon = v.find(':', pos);
+      const size_t dash = colon == std::string::npos || colon >= end ? std::string::npos : v.find('-', colon);
+      if (colon != std::string::npos && colon < end && dash != std::string::npos && dash < end) {
+        s.hash = std::strtoull(v.substr(pos, colon - pos).c_str(), nullptr, 16);
+        s.first = u32(std::strtoul(v.substr(colon + 1, dash - colon - 1).c_str(), nullptr, 10));
+        s.last = std::min(u32(std::strtoul(v.substr(dash + 1, end - dash - 1).c_str(), nullptr, 10)), 255u);
+      }
+      if (!s.hash || s.first > s.last)
+        bad = true;
+      else
+        out.push_back(s);
     }
-    if (!out.hash || out.first > out.last) {
-      RGPU_WARN("renut_diag_ps_constants \"{}\" is not HASH:FIRST-LAST (0-255): off", v);
-      out.hash = 0;
-    }
-    return out;
-  }();
-  if (!ps || !spec.hash || ps->hash != spec.hash)
-    return;
-  static auto next = std::chrono::steady_clock::time_point{};
-  const auto now = std::chrono::steady_clock::now();
-  if (now < next)
-    return;
-  next = now + std::chrono::seconds(5);
+    if (comma == std::string::npos)
+      break;
+    pos = comma + 1;
+  }
+  if (bad || out.empty()) {
+    RGPU_WARN("{} \"{}\" is not HASH:FIRST-LAST (0-255), comma separated: off", cvar, v);
+    out.clear();
+  }
+  return out;
+}
+// The float constants FIRST..LAST as the guest device holds them for the draw.
+std::string FormatConstantRange(const FloatConstants &constants, u32 first, u32 last) {
   std::string line;
-  for (u32 r = spec.first; r <= spec.last; ++r) {
+  for (u32 r = first; r <= last; ++r) {
     const u8 *p = constants.Register(r);
     float f[4];
     for (int i = 0; i < 4; ++i) {
@@ -16445,7 +16461,30 @@ void LogPsConstants(const ShaderRecord *ps, const FloatConstants &constants, con
     }
     line += fmt::format(" c{}=({:.6g} {:.6g} {:.6g} {:.6g})", r, f[0], f[1], f[2], f[3]);
   }
-  RGPU_INFO("[psconst] ps {:016X}:{}", spec.hash, line);
+  return line;
+}
+// banjo-nx (2026-12-19): one matching spec's time slot of a list (each spec logs every 5 s on its own).
+bool ConstantDiagDue(const std::vector<ConstantDiagSpec> &specs, size_t index) {
+  static auto next = std::vector<std::chrono::steady_clock::time_point>();
+  if (next.size() < specs.size())
+    next.resize(specs.size());
+  const auto now = std::chrono::steady_clock::now();
+  if (now < next[index])
+    return false;
+  next[index] = now + std::chrono::seconds(5);
+  return true;
+}
+void LogPsConstants(const ShaderRecord *ps, const FloatConstants &constants, const SharedConstants &sc,
+                    const TextureFetch *fetches, const GuestDevice &device) {
+  static const std::vector<ConstantDiagSpec> specs =
+      ParseConstantDiagSpecs("renut_diag_ps_constants", REXCVAR_GET(renut_diag_ps_constants));
+  if (!ps || specs.empty())
+    return;
+  const auto it = std::find_if(specs.begin(), specs.end(), [&](const ConstantDiagSpec &s) { return s.hash == ps->hash; });
+  if (it == specs.end() || !ConstantDiagDue(specs, size_t(it - specs.begin())))
+    return;
+  const ConstantDiagSpec &spec = *it;
+  RGPU_INFO("[psconst] ps {:016X}:{}", spec.hash, FormatConstantRange(constants, spec.first, spec.last));
   if (!ps->entry || !fetches)
     return;
   std::string tex;
@@ -16461,6 +16500,17 @@ void LogPsConstants(const ShaderRecord *ps, const FloatConstants &constants, con
                        f.ExpAdjust(), (f.dword[0] >> 2) & 0xFF, sc.texture_indices[0][r], sc.sampler_indices[r]);
   }
   RGPU_INFO("[pstex] ps {:016X}:{}", spec.hash, tex);
+}
+// banjo-nx (2026-12-19, the title's black 3D scene): renut_diag_vs_constants, the vertex stage's same line.
+void LogVsConstants(const ShaderRecord *vs, const FloatConstants &constants) {
+  static const std::vector<ConstantDiagSpec> specs =
+      ParseConstantDiagSpecs("renut_diag_vs_constants", REXCVAR_GET(renut_diag_vs_constants));
+  if (!vs || specs.empty())
+    return;
+  const auto it = std::find_if(specs.begin(), specs.end(), [&](const ConstantDiagSpec &s) { return s.hash == vs->hash; });
+  if (it == specs.end() || !ConstantDiagDue(specs, size_t(it - specs.begin())))
+    return;
+  RGPU_INFO("[vsconst] vs {:016X}:{}", it->hash, FormatConstantRange(constants, it->first, it->last));
 }
 
 void DrawLog(const DrawCall &call, const Geometry &geometry, const ShaderRecord *vs, const ShaderRecord *ps,
@@ -18126,7 +18176,8 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
       c.on = REXCVAR_GET(banjo_renut_fast_draw) && REXCVAR_GET(banjo_renut_persistent_shared) &&
              REXCVAR_GET(banjo_renut_fetch_data_unread) && REXCVAR_GET(banjo_renut_chain_reuse);
       c.draw_log = !REXCVAR_GET(banjo_renut_lean_diagnostics) || REXCVAR_GET(banjo_renut_diag_draw_log_s) > 0 ||
-                   !REXCVAR_GET(renut_diag_ps_constants).empty();  // port 444: LogPsConstants is the full path's
+                   !REXCVAR_GET(renut_diag_ps_constants).empty() ||
+                   !REXCVAR_GET(renut_diag_vs_constants).empty();  // port 444: LogPsConstants is the full path's
       c.census = REXCVAR_GET(banjo_renut_diag_fast_census) || UnleashedCensusOn();
       c.verify = REXCVAR_GET(banjo_renut_fast_draw_verify);
       return c;
@@ -24420,8 +24471,11 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
                                !REXCVAR_GET(banjo_renut_diag_skip_shaders).empty();
   // Port 444 (renut_diag_ps_constants): before the skip below, so a skipped shader's constants are still logged.
   static const bool ps_constants_log = !REXCVAR_GET(renut_diag_ps_constants).empty();
+  static const bool vs_constants_log = !REXCVAR_GET(renut_diag_vs_constants).empty();
   if (ps_constants_log) [[unlikely]]
     LogPsConstants(ps, ps_constants, sc, draw_fetches.f, device);
+  if (vs_constants_log) [[unlikely]]
+    LogVsConstants(vs, vs_constants);
   if (draw_log) {
     DrawLog(call, geometry, vs, ps, targets, key, sc, export_count);
     if (DiagSkipShaders(vs ? vs->hash : 0, ps ? ps->hash : 0)) [[unlikely]]
