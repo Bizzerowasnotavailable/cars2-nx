@@ -529,14 +529,79 @@ Tools: ReXGlue SDK, the renut ultimate base (deko3d), and Rust disc tooling.
   unchanged.
 - The clean NRO is rebuilt and deployed with the clean `cars2.toml`.
 
+### The depth test is the cause of the black 3D scene (2026-12-20)
+
+- Run 139 (a build with the depth test off, `desc.depthEnabled = false`; the
+  earlier probe build added a description of the fullscreen pass): the
+  loading screen shows its textured 3D background, and the title frame (1282
+  draws, 1.57 fps) shows the 3D scene: the teal ribbed tunnel panels and the
+  red spheres. With the depth test on, the scene resolve `4D5E3A44` and the
+  composite `4D5E39A4` are black. So the scene draws (719..1115, depth test
+  GEQUAL, no depth write, dc 00700762) are rejected by the depth test.
+- The title frame's pass order (frame 1497, `[drawlog]`): 0..5 memexport;
+  clear flags 30 clears depth `B0BF1570` to 0.0; 6..401 the depth prepass into
+  `B0BF1570` (396 draws, 391 of vertex shader `5BFF81FE660F1C2C`, dc
+  00708767: GEQUAL, depth write on); resolve depth `B0BF1570` -> `4D5E3814`
+  (flags 14); 402..407 `B0BF1770`; 408..412 bloom; a clear flags A0 (colour
+  `B0BF02F0` yellow, stencil 0; it does not clear depth); 413..416 fullscreen
+  draws into `B0BF02F0` with depth `B0BF1570` attached (dc 00708765 /
+  00700261 / 00700265: ZENABLE off, ZWRITE on for 413, 415 and 416); 417..710
+  a 640x360 pass; 713..716 128x128; 717; 718 depth-only dc 00700706 (compare
+  NEVER, a no-op); 719..1115 the scene into `B0BF1DF0` with depth `B0BF1570`
+  (dc 00700762: GEQUAL, no write); 1116..1252 overlays; 1253 composite;
+  1278..1281 UI text.
+- Runs 141-142 (diagnostic builds, frame 1500, `[vsmat]` and the viewport log):
+  the prepass draws 6..396 (VS `5BFF81FE`, world matrix rows c36..c38) and
+  the scene draws 719..1115 (397 draws, 9 vertex shaders, world matrix rows
+  c40..c42) read the same view-projection rows c20..c23; all 92 unique prepass
+  world matrices are among the scene's 95; viewport and scissor are 0 0 1280
+  720, the host viewport depth range is 1..0, the depth remap constant v94 is
+  (0, 0) for both. The GLSL of the prepass vertex shader
+  (`vs_5BFF81FE660F1C2C.glsl`) and of the scene vertex shader
+  (`vs_5AD88E1E61591946.glsl`) compute the clip position with the same rows and
+  the same operations. So the transforms, the viewport and the shader math
+  agree; a constant or matrix fault is ruled out.
+- Run 143 (`desc.depthWriteEnabled = (dc & 4) && (dc & 2)`, the D3D9 rule that
+  ZWRITE is ignored while ZENABLE is off): the title is still black. The
+  fullscreen draws 413/415/416 with ZWRITE on and ZENABLE off are not the
+  cause.
+- Run 144 (`desc.depthFunction = ALWAYS` for draws without a depth write,
+  depth test still enabled): the title's 3D scene renders again (the teal
+  tunnel, red spheres), so the depth comparison is what rejects the scene,
+  not a broken depth target binding.
+- Run 145 (the prepass vertex shader GLSL nudged with `gl_Position.z +=
+  0.000001 * gl_Position.w`, shader package and NRO rebuilt, base GLSL hash
+  `eaef60d9787454c0` confirmed in `deko3d.log`): the title is still black. The
+  mismatch is larger than 1e-6 in NDC depth, or the depth target at scene time
+  is not the prepass depth.
+- Run 146 (`banjo_renut_diag_show_texture = "4D5E3814@64,..."`, title period):
+  the depth resolve image shows bright radial streaks that converge at the
+  centre (the tunnel's vanishing point). 73.5 % of its pixels are 0; the rest
+  range from 0.5 to 1.0 after the 64th power, i.e. the raw host depth of the
+  tunnel geometry is about 0.96..1.0. The depth resolve shader
+  (`depth_resolve.hlsli`) writes the raw host depth value. A reversed depth
+  range (z 1..0, GEQUAL) would give host depth = 1 - z_ndc, about 0.0034 at
+  this view; the values near 1.0 look like z_ndc itself. Not yet explained;
+  next: check which depth transform the host target really receives, and
+  whether the scene draws' depth differs by a real bias (a run with
+  `rr6_depth_bias = false` was started but stopped before any result).
+- All diagnostic source edits and the temporary shader edits are reverted.
+  The clean NRO is rebuilt and deployed with the clean `cars2.toml`: SHA-1
+  `942514535caeb3625571bd48cc7c6894ad098fa7` (it differs from the earlier clean
+  NRO `196a199f...` only in build stamps: 49 bytes).
+
 ## Open work, in order
 
-1. Find why the title's 3D scene renders black: the scene constants are valid
-   and arrive by push and by the upload ring alike, yet the linearize target
-   `4D5E39F4` stays clamped (NaN depth sample in `7F07F7B6AA89F5EF`) and the
-   scene resolve `4D5E3A44` black. Next: log `g_UboTexSize.v[64..71]` and the
-   depth sample `d` in `7F07` (a temporary shader or diagnostic), and check
-   what `4D5E3814` holds at the sample (the wedges look like wrong geometry).
+1. Find why the title's 3D scene renders black. Proved: the depth test rejects
+   the scene draws (GEQUAL, no write) against the prepass depth; transforms,
+   viewport and shader math of the prepass and the scene draws agree. The
+   depth resolve `4D5E3814` holds raw host depth values of about 0.96..1.0 for
+   the tunnel (not the near-zero values of the reversed z 1..0 range). Next:
+   run with `rr6_depth_bias = false` (polygon offset as dynamic state); log
+   the host viewport depth range and the depth clear value of `B0BF1570`;
+   check whether the scene draws' depth differs from the prepass by a bias;
+   the linearize target `4D5E39F4` (NaN depth sample in `7F07F7B6AA89F5EF`) is
+   the next step after the scene resolve is no longer black.
 2. Fix the 2 fps title frame: the fetch size word reads 64 MB, so the
    renderer checks about 1.3 GB of stream data per 10 s; the XMA audio is
    choppy because its data arrives late.
