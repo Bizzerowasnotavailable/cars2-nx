@@ -487,15 +487,56 @@ Tools: ReXGlue SDK, the renut ultimate base (deko3d), and Rust disc tooling.
   `renut_diag_vs_constants`) stay. The clean NRO is rebuilt as `cars2-nx.nro`
   in the SD folder (the `constdiag` NROs are removed); `cars2.toml` is clean.
 
+### The upload ring, the hand-overs and the texture size push (2026-12-20)
+
+- Runs 118-119 (my Eden runs with `banjo_deko3d_push_constants = false`, the
+  upload ring for the scene constants; 119 also `renut_constants_by_group =
+  false`): the title is the same as with the pushes: the frame is black with
+  "Press START", the linearize target `4D5E39F4` is solid cyan (98.6% of its
+  pixels (0,255,255)), the depth resolve `4D5E3814` the large grey wedge
+  image, the scene resolve `4D5E3A44` black. The ring path pushes no scene
+  constants at all, so losing the pushed constants at offsets of 1024 bytes
+  and up is not the cause of the black 3D scene.
+- Run 120: `banjo_deko3d_depth_handover = false`, `banjo_deko3d_color_handover
+  = false`, `banjo_deko3d_depth_handover_sampled = false` and
+  `banjo_deko3d_depth_handover_readonly = false`: no change. The 10 s report
+  shows the hand-overs never trigger at the title (0 resolves not drawn, 0
+  binds of a target's image, 0 images taken at a whole clear).
+- The depth prepass does draw (the depth resolve has real gradients), but the
+  cyan is the clamp census of pixel shader `7F07F7B6AA89F5EF`: the clamp
+  bounds are `-flt_max` and `flt_max` (SharedConstants `flt_max` = v[83].w,
+  FLT_MAX in every draw), so the census fires at nearly every pixel only when
+  `1 / ((1 - d) * v64.z + v64.w)` is NaN: the depth sample `d` is NaN. The
+  depth texture `4D5E3814` holds finite values (the wedges). `7F07` is the
+  only title shader with a tsx read (`g_UboTexSize.v[65]`, the texel step and
+  reciprocals of its depth texture), pushed at offset 1040 bytes, the one
+  push above 1024 bytes left in the ring path.
+- Experiment (my build, not kept): `bindTextures` in
+  `thirdparty/plume/plume_deko3d_commands.cpp` pushed the whole texture size
+  buffer (1536 bytes) from offset 0 whenever a tsx entry changed. The depth
+  resolve image changed (a bright pinwheel instead of the darker shards) and
+  `4D5E39F4` stayed solid cyan, `4D5E3A44` black, the title frame black with
+  "Press START" (run 127). The texSize pushes do affect the depth resolve's
+  sampling, but do not explain the NaN linearize. The experiment is reverted;
+  the tree is at `8b70483d` again.
+- Pressing "m" (Start) on the "Press START" screen leads to no menu within
+  20 s in either constant path; the main menu (C.H.R.O.M.E. Missions with its
+  neon panels, run 116) appeared only in an unattended run at about 162 s.
+  Run 126 (push path, no presses) reached the title at 229 s and stayed on
+  "Press START" after 80 s; runs 124-125 (with the three "m" presses and 80 s
+  idle) stayed on "Press START" in both paths. Whether the main menu needs
+  the ring path is not proven, so `dist/switch/cars2-nx/cars2.toml` is
+  unchanged.
+- The clean NRO is rebuilt and deployed with the clean `cars2.toml`.
+
 ## Open work, in order
 
-1. Find why the title's 3D scene renders black: the scene pixel shaders'
-   float constants (registers 64 and up) are valid in the guest state and
-   pushed with the right values, yet the linearize target `4D5E39F4` stays
-   clamped and the scene resolve `4D5E3A44` black. Next: check the PS uniform
-   buffer binding at slot 1 against the push order, and try
-   `renut_constants_by_group = false`; also check the sampled depth value in
-   the linearize shader.
+1. Find why the title's 3D scene renders black: the scene constants are valid
+   and arrive by push and by the upload ring alike, yet the linearize target
+   `4D5E39F4` stays clamped (NaN depth sample in `7F07F7B6AA89F5EF`) and the
+   scene resolve `4D5E3A44` black. Next: log `g_UboTexSize.v[64..71]` and the
+   depth sample `d` in `7F07` (a temporary shader or diagnostic), and check
+   what `4D5E3814` holds at the sample (the wedges look like wrong geometry).
 2. Fix the 2 fps title frame: the fetch size word reads 64 MB, so the
    renderer checks about 1.3 GB of stream data per 10 s; the XMA audio is
    choppy because its data arrives late.

@@ -10,7 +10,7 @@ disk speed for the build.
 You must supply your own legally obtained Xbox 360 disc image. Everything made
 from it stays on your computer.
 
-## Status (2026-12-19)
+## Status (2026-12-20)
 
 | Part | State |
 | --- | --- |
@@ -19,8 +19,8 @@ from it stays on your computer.
 | ReXGlue code generation | Works: 355 files from the base SDK generator, image dump, all post-codegen passes run |
 | Shaders | Works: 1,208 shader containers dumped from the disc's `.tfx` effects, 1,208 compiled, 0 failed; deko3d GLSL + SPIR-V caches built |
 | Switch NRO | Built: `app/out/switch/cars2-nx.nro`, staged in `out/package/` |
-| Game layer (D3D hooks, input, files, audio) | The base's Direct3D hooks and Cars 2's private fast paths are bound to Cars 2's functions. The game boots, plays the intro movies and the opening cutscene, draws the loading screen and the title screen text ("Press START"), and answers the game's own occlusion ring. The title's 3D scene draws with valid vertex streams and valid float constants (in the guest state and pushed), but renders black; the title runs at about 2 fps and the audio is choppy. |
-| Eden test | Runs: logo movies, cutscene, loading screen text and the title screen ("Press START"); the 3D scene is still black and the title runs at 1.7-2.3 fps |
+| Game layer (D3D hooks, input, files, audio) | The base's Direct3D hooks and Cars 2's private fast paths are bound to Cars 2's functions. The game boots, plays the intro movies and the opening cutscene, draws the loading screen and the title screen text ("Press START"), and answers the game's own occlusion ring. The title's 3D scene draws with valid vertex streams and valid float constants, but renders black. The scene constants arrive by push and by the upload ring alike; the linearize target is solid cyan because its clamp census fires at nearly every pixel (NaN depth sample in pixel shader `7F07F7B6AA89F5EF`). The title runs at about 2-3 fps and the audio is choppy. |
+| Eden test | Runs: logo movies, cutscene, loading screen text and the title screen ("Press START"); the 3D scene is still black with pushed constants and with the upload ring, the title runs at 1.7-3 fps. The main menu (C.H.R.O.M.E. Missions panels) was seen once in an unattended run; pressing Start on the title did not open it in my tests. |
 
 This is an early port, not a playable release. The goal is to match the
 original game logic 1:1 by recompiling the game's own code, never by guessing
@@ -30,10 +30,10 @@ what the game does.
 
 **13 of 20 milestones complete (65%).** The port boots, plays the intro and
 renders the UI text, and reaches the title screen. The title's 3D scene still
-renders black; the title's shader constants are valid and pushed, so the fault
-is in how the renderer hands them to the shaders. The title runs at about
-2 fps and the audio is choppy. The next milestone is the main menu with its 3D
-scene.
+renders black; the scene constants are valid and reach the shaders by push and
+by the upload ring alike, so the fault is in the linearize/depth path (a NaN
+depth sample in `7F07F7B6AA89F5EF`). The title runs at about 2 fps and the
+audio is choppy. The next milestone is the main menu with its 3D scene.
 
 ```text
 █████████████░░░░░░░  65%   (13 of 20 milestones)
