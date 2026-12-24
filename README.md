@@ -10,7 +10,7 @@ disk speed for the build.
 You must supply your own legally obtained Xbox 360 disc image. Everything made
 from it stays on your computer.
 
-## Status (2026-12-20)
+## Status (2026-12-24)
 
 | Part | State |
 | --- | --- |
@@ -19,8 +19,8 @@ from it stays on your computer.
 | ReXGlue code generation | Works: 355 files from the base SDK generator, image dump, all post-codegen passes run |
 | Shaders | Works: 1,208 shader containers dumped from the disc's `.tfx` effects, 1,208 compiled, 0 failed; deko3d GLSL + SPIR-V caches built |
 | Switch NRO | Built: `app/out/switch/cars2-nx.nro`, staged in `out/package/` |
-| Game layer (D3D hooks, input, files, audio) | The base's Direct3D hooks and Cars 2's private fast paths are bound to Cars 2's functions. The game boots, plays the intro movies and the opening cutscene, draws the loading screen and the title screen text ("Press START"). The title's 3D scene renders black because its depth test (GEQUAL, no depth write) rejects every scene pixel against the depth prepass, although both passes use the same transforms, viewport and shader math. With the depth test off or set to ALWAYS the scene renders. The title runs at about 2-3 fps and the audio is choppy. |
-| Eden test | Runs: logo movies, cutscene, loading screen text and the title screen ("Press START"); the 3D scene is still black, the title runs at 1.7-3 fps. The main menu (C.H.R.O.M.E. Missions panels) was seen once in an unattended run; pressing Start on the title did not open it in my tests. |
+| Game layer (D3D hooks, input, files, audio) | The base's Direct3D hooks and Cars 2's private fast paths are bound to Cars 2's functions. The mesh record and vertex bind hooks give the draws the game's real vertex buffer sizes and strides; `cars2_emulator_shaders` (auto: on in emulators) keeps shader code to what Eden's translator can build. The game boots, plays the intro movies and the opening cutscene, draws the title screen with its 3D scene (tunnel and globe, about 23 fps), the main menu "C.H.R.O.M.E. Missions" with its 3D tunnel and skinned cars (Francesco Bernoulli, Mater; 14-23 fps), the menu selection and the "C.H.R.O.M.E. Basic Training" loading screen. Gameplay is not reached yet; the audio was not checked after these changes. |
+| Eden test | Runs: logo movies, cutscene, title screen with 3D scene (~23 fps), main menu and menu selection (~14-23 fps), training loading screen. No device loss with the emulator shader mode on. 64 Flash resolve drop warnings at the menu remain; no gameplay yet. |
 
 This is an early port, not a playable release. The goal is to match the
 original game logic 1:1 by recompiling the game's own code, never by guessing
@@ -29,12 +29,10 @@ what the game does.
 ## Progress
 
 **13 of 20 milestones complete (65%).** The port boots, plays the intro and
-renders the UI text, and reaches the title screen. The title's 3D scene still
-renders black: the depth test of the scene draws rejects every pixel against
-the depth prepass, even though the prepass and the scene draws use the same
-transforms, viewport and vertex shader math. The clean NRO has no fix for it
-yet. The title runs at about 2 fps and the audio is choppy. The next milestone
-is the main menu with its 3D scene.
+renders the title screen with its 3D scene (about 23 fps), the main menu with
+its 3D tunnel and skinned cars (14-23 fps), the menu selection and the
+training loading screen. The next milestone is the first gameplay frame after
+the loading screen.
 
 ```text
 █████████████░░░░░░░  65%   (13 of 20 milestones)
@@ -54,7 +52,7 @@ is the main menu with its 3D scene.
 | 10 | Opening 3D cutscene with subtitles | ✅ done |
 | 11 | Flash UI shapes (cyan frame, loading panel) | ✅ done |
 | 12 | UI font atlas and loading screen text | ✅ done |
-| 13 | Main menu and level select | 🔲 not started |
+| 13 | Main menu and level select | 🟡 partial |
 | 14 | First gameplay frame after the loading screen | 🔲 not started |
 | 15 | Gameplay: driving, missions, garage | 🔲 not started |
 | 16 | Save files and settings | 🔲 not started |

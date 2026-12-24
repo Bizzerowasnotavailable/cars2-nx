@@ -590,22 +590,118 @@ Tools: ReXGlue SDK, the renut ultimate base (deko3d), and Rust disc tooling.
   `942514535caeb3625571bd48cc7c6894ad098fa7` (it differs from the earlier clean
   NRO `196a199f...` only in build stamps: 49 bytes).
 
+## 2026-12-24
+
+### The title scene, the main menu and the skinned cars render
+
+- Run 160 (renut_160, first run with the changes below): the title screen
+  renders its 3D scene: the tunnel and the globe, with "Press START" and
+  "(c) 2011 Disney/Pixar", at 23-24 fps (10 s reports after the load: 231 game
+  frames, 22.95 fps; 238 frames, 23.75 fps). Before this day the title's 3D
+  scene was black and the frame ran at 1.6 fps.
+- Run 161 (renut_161, 44 scripted presses): title, the main menu "C.H.R.O.M.E.
+  Missions" with the 3D tunnel and Francesco Bernoulli, then the menu
+  selection ("C.H.R.O.M.E. Basic Training / New Agent Training") and the
+  loading screen "LOADING C.H.R.O.M.E. Basic Training (London)" with its text;
+  19-21 fps. No gameplay yet.
+- Run 163 (renut_163): main menu with Francesco Bernoulli, then Mater; 19-23
+  fps. Run 165 (renut_165, the final build with `banjo_renut_draw_log` on, so
+  the full draw path): reached the menu at about 75 s; 17-23 fps on the menu;
+  no error and no device loss. Runs 160-165 log 0 "draw waits for memexport
+  results" (the 560 ms mid-frame wait is gone); 90 % of the draws come from
+  whole-buffer copies.
+- Which single change fixed the black title scene is not isolated by an A/B
+  test. The depth prepass and the scene draws now get the strides the game
+  binds: `D3DVertexShader_Bind` at `0x827F5B48` is hooked, and the game binds
+  one position-only declaration with strides 12, 16 and 24 for the depth
+  prepass and the shadow maps. Before, the strides were guessed from the
+  declaration's elements per stream. The earlier depth-test finding (the
+  scene draws rejected by GEQUAL against the prepass depth) is still
+  recorded above.
+
+### Changes
+
+- Shader code for emulators (`cars2_emulator_shaders`: auto, on or off; auto is
+  on when `splGetConfig(HardwareType)` fails, as on Eden, and off on a
+  console). Eden's shader translator (seen in e6bedeeef9) cannot build a
+  pipeline with PRMT, with FMUL's power-of-two scale in FMZ mode, or with a
+  clip distance read in a geometry shader. It skipped 29 graphics pipelines of
+  the title, its two rectangle lists under a clip plane, and
+  `stream_convert_cs`, so skinned meshes read garbage vertices; run 162 lost
+  the GPU at 75.6 s ("Device loss occurred!"). With the mode on:
+  - uam writes no PRMT (flag 1 off) and no folded power-of-two scale (new
+    flag 1073741824, uam patch 16 in `PATCHES.md`). Checked on 430 of Cars 2's
+    shaders: 35 scaled FMULs -> 0, PRMT 0, DKSH 2,797,824 -> 2,798,080 bytes;
+    with the default flags all 430 are byte-identical. The DKSH cache file in
+    the SD folder is `deko3d_shaders_f1073743294.bin` (2.4 MB).
+  - Host shaders compile at run time from their GLSL (`Deko3DOptions::
+    hostShaderDksh = false`), not from the build's DKSH.
+  - Geometry shaders carry no clip distance (`gs_no_clip` in `pipeline.cpp`).
+  - `stream_convert_cs.hlsl` is rewritten: constant indices for the two
+    export buffers, one decoder for all formats (was a switch written out 25
+    times: 400 KB of SPIR-V in Eden, more than 1.5 min in AMD's compiler), and
+    the four-word swap and component pick with selects. The same values.
+- Real vertex buffer sizes (`guest/stream_sizes.h`, hooks on the mesh record
+  builder `0x82349D08` and the stream hook `0x827DFF88`). The game writes one
+  size, 64 MB - 4, in two permanent stream headers, and declares a skinned
+  mesh's memexport window as index count times stride, over memory that is
+  not the buffer's. The mesh record holds the real size of each stream
+  (record = mesh + 128: stream addresses +4/+8, strides +16/+18 halfwords,
+  skinned source +52/+56/+64, blocks +260, vertex count at block +20); the
+  stream hook cuts the fetch size word to it. The stream hook also reads its
+  packet words from the end of the ring (`ring - 36`): the call can move to a
+  new ring segment before it writes.
+- `D3DVertexShader_Bind` at `0x827F5B48` (the form with Flags) is hooked: it
+  records the declaration and the stream strides of each shader. The stream
+  hook uses those strides; `0x8235A808` clears the device declaration when the
+  shader has a bind.
+- Skinning texel nudge (`XenosRecomp/shader_common.h`, `texelToUV1D/2D/3D`):
+  1.5/1024 of a texel added to the coordinate. Cars 2's skinning reads row r
+  of bone b's matrix at (b, r) of a 41x3 texture, where the coordinate is an
+  exact texel edge; after the division and the GPU's multiply by the size it
+  can fall on the texel before (AMD returned the wrong one for 121 of 123;
+  Xenia saw it on NVIDIA). Before the nudge the menu car was a skewed thin
+  polygon (run 158); after it the menu cars render with correct skinning
+  (Francesco Bernoulli, Mater).
+- Memexport formats at registers 32 and up. Cars 2's memexport shaders write
+  from c36-c49, past the c0-c30 the old code looked at, so the generic
+  pipeline packed every value through the switch over all formats (7,000
+  phis in Eden's SPIR-V, two minutes in AMD's compiler).
+  `SasrtExportFormatWords` now takes the first non-zero word of the 7
+  `memExportConstants` words; the word index goes in bits 24-26 of
+  `sasrt_words[9]` (constant 946, and 941 is masked to its low 24 bits),
+  `deko3d_glsl_opt.py` handles registers 32 and up (`g_cars2ExpWord`), and
+  the export format words [8]-[11] and [7] bit 2 stay in the generic pipeline
+  key (`ExportWord`, `kExportWord7`). Pipeline lists are version 10; a
+  converted list leaves out memexport jobs that lack their formats.
+- Draw log additions (under `banjo_renut_draw_log`): mode control, alpha test
+  and color control words, and per stream the draw range, fetch address and
+  size, strides and whether an export supplies it; the memexport wait warning
+  names the texture or stream that caused it.
+
+### Build state at this stop
+
+- Source: the 14 changed files above and the new `guest/stream_sizes.h`.
+- NRO built: `out/package/cars2-nx.nro`, 83,759,396 bytes, SHA-1
+  `b4802be2d118404fb961bb81e739a49fd98f7998`; deployed to the SD folder with
+  the clean `cars2.toml`.
+- The shader package was rebuilt with the `pass_expfmt` change (5,164
+  shaders, 98 MB -> 6,211 KB GLSL).
+- Runs 160-165: no device loss, no errors; 64 `[flash] frame ... resolve
+  destination 4D5E3DB4 (640x360 fmt 26) dropped for a fetch of other data`
+  warnings at the menu remain. The audio was not checked in these runs.
+
 ## Open work, in order
 
-1. Find why the title's 3D scene renders black. Proved: the depth test rejects
-   the scene draws (GEQUAL, no write) against the prepass depth; transforms,
-   viewport and shader math of the prepass and the scene draws agree. The
-   depth resolve `4D5E3814` holds raw host depth values of about 0.96..1.0 for
-   the tunnel (not the near-zero values of the reversed z 1..0 range). Next:
-   run with `rr6_depth_bias = false` (polygon offset as dynamic state); log
-   the host viewport depth range and the depth clear value of `B0BF1570`;
-   check whether the scene draws' depth differs from the prepass by a bias;
-   the linearize target `4D5E39F4` (NaN depth sample in `7F07F7B6AA89F5EF`) is
-   the next step after the scene resolve is no longer black.
-2. Fix the 2 fps title frame: the fetch size word reads 64 MB, so the
-   renderer checks about 1.3 GB of stream data per 10 s; the XMA audio is
-   choppy because its data arrives late.
-3. Check the main menu / level select and the first playable level.
+1. Reach the first gameplay frame after the "C.H.R.O.M.E. Basic Training"
+   loading screen and get the level to load and render.
+2. Frontend speed and audio: the title and menu run at 14-24 fps (run 165,
+   the full draw path: 17-23 fps on the menu); the XMA audio was choppy
+   before the 2026-12-24 changes and was not checked in runs 160-165. The 64
+   Flash resolve drop warnings at the menu remain. The loading screen draws
+   its text on black in run 161 (its 3D background showed with the depth test
+   off in run 139).
+3. Check level select and gameplay: driving, missions, garage.
 4. Fix any remaining rendering gaps (textures, shaders) seen in menus and
    gameplay.
 5. Check audio (XMA music, speech, effects) and save files.
