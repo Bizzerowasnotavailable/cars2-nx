@@ -749,6 +749,8 @@ void CountChainReuseN(const uint64_t counts[5][2]);
 // uam's banjo flags (banjo_deko3d_uam_prmt, banjo_deko3d_uam_gvn, banjo_deko3d_uam_uniform_branches,
 // banjo_deko3d_uam_wide_rows); 1471 by default.
 unsigned Deko3DUamFlags();
+// cars2_emulator_shaders (Cars 2, 2026-12-24): shader code Eden's translator can build.
+bool EmulatorShadersOn();
 // banjo_background_compile_core / banjo_deko3d_compile_priority (2026-10-18): the uam thread's core and priority.
 int Deko3DCompileCore();
 // sasrt-nx (2026-11-22, sasrt_compile_threads_core -1): what places the uam thread (every core of the process), or null

@@ -3394,6 +3394,9 @@ EXPFMT_DECL = ''.join(f'#ifndef SPIRV_CROSS_CONSTANT_ID_{c}\n#define SPIRV_CROSS
                       f'const uint {n} = SPIRV_CROSS_CONSTANT_ID_{c};\n'
                       for c, n in ((940, 'g_sasrtExpSet'), (941, 'g_sasrtExpZ0'), (942, 'g_sasrtExpZ1'),
                                    (943, 'g_sasrtExpZ2')))
+# Cars 2 (2026-12-24): the word of 32 registers 940's bits are in (its exports are c36-c49), for a shader with one past c30.
+EXPFMT_WORD_DECL = ('#ifndef SPIRV_CROSS_CONSTANT_ID_946\n#define SPIRV_CROSS_CONSTANT_ID_946 0u\n#endif\n'
+                    'const uint g_cars2ExpWord = SPIRV_CROSS_CONSTANT_ID_946;\n')
 EXPFMT_RE = re.compile(r'vec4 (_\d+) = \(_\d+(?:\.[xyzw]+)? \* vec4\(0\.0, 1\.0, 0\.0, 0\.0\)\) \+ '
                        r'g_UboVertex\.v\[(\d+)u\]\.xyzw;')
 
@@ -3406,25 +3409,29 @@ def pass_expfmt(text):
     constant buffer has it; zero or a normal float) is 941, 942 or 943 by N's order among the set bits, and that word
     replaces the read of eA.z: the same bits, since eA.z = i * 0 + c<N>.z is c<N>.z exactly for a finite index i (an
     export happens only for an index in its window), and uam folds the pack to the draw's format. Its default 0 leaves
-    eA.z read at run time."""
+    eA.z read at run time. Cars 2 (2026-12-24): bit N is c<32 * w + N>, w constant 946 (0 by default); a shader whose
+    registers are all below c31 has the text it had."""
     if 'SPIRV_CROSS_CONSTANT_ID_940' in text or 'vec4(0.0, 1.0, 0.0, 0.0)) + g_UboVertex.v[' not in text:
         return text
-    regs = {m.group(1): int(m.group(2)) for m in EXPFMT_RE.finditer(text) if int(m.group(2)) < 31}
+    regs = {m.group(1): int(m.group(2)) for m in EXPFMT_RE.finditer(text) if int(m.group(2)) % 32 != 31}
     if not regs:
         return text
+    words = any(n >= 32 for n in regs.values())
 
     def sub(m):
         n = regs.get(m.group(1))
         if n is None:
             return m.group(0)
+        word, n = divmod(n, 32)
         rank = f'bitCount(g_sasrtExpSet & {(1 << n) - 1}u)'
         pick = f'(({rank} == 0) ? g_sasrtExpZ0 : (({rank} == 1) ? g_sasrtExpZ1 : g_sasrtExpZ2))'
-        return f'((((g_sasrtExpSet >> {n}u) & 1u) != 0u) ? {pick} : {m.group(0)})'
+        here = f' && g_cars2ExpWord == {word}u' if words else ''
+        return f'((((g_sasrtExpSet >> {n}u) & 1u) != 0u{here}) ? {pick} : {m.group(0)})'
 
     new = re.sub(r'floatBitsToUint\((_\d+)\.z\)', sub, text)
     if new == text:
         return text
-    return insert_globals(new, EXPFMT_DECL)
+    return insert_globals(new, EXPFMT_DECL + (EXPFMT_WORD_DECL if words else ''))
 
 
 # ---------------------------------------------------------------------------------------------------------------------

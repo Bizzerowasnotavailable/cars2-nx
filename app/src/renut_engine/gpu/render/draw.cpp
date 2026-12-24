@@ -70,6 +70,7 @@ extern "C" char *fake_heap_end;  // libnx: the end of the malloc heap
 #include "renut_engine/gpu/render/edram_stencil_rule.h"  // port 550 (tested: tools/tests/edram_stencil_rule_test.cpp)
 #include "renut_engine/gpu/render/fetch_by_base.h"  // port 544 (tested: tools/tests/fetch_by_base_test.cpp)
 #include "renut_engine/gpu/guest/resources.h"
+#include "renut_engine/gpu/guest/stream_sizes.h"
 #include "renut_engine/gpu/render/shader_library.h"  // banjo-nx: ShaderBoolSpecMask
 #include "renut_engine/gpu/render/surfaces.h"
 #include "renut_engine/gpu/render/textures.h"
@@ -12603,7 +12604,8 @@ const std::vector<EarlyDepthShader> &EarlyDepthShaders() {
 //       bits 0-1) in [5] (938, i < 16) or [6] (939) at bits 2 * (i % 16)
 // [1]-[3] only when the pixel shader samples a 3D word that is not the null slot's, and not fetch constant 31 (bit 31).
 // 0: read at run time (the generic pipeline, which a key not built yet draws with).
-//   [8] 940: bit r: float constant r < 31 is an export address register (memExportConstants) whose z word as the
+//   [8] 940: bit r: float constant 32 * w + r, r < 31, is an export address register (memExportConstants; Cars 2: w, bits
+//       24-26 of [9], is 946) whose z word as the
 //       vertex shader's constant buffer holds it (its literal's if it defines one; byte-swapped and NaN-flushed as
 //       CopyAndSwapGroup uploads it) is [9], [10] or [11] (941-943), by its order among the set bits (three at most)
 struct SasrtSpecWords {
@@ -13170,8 +13172,14 @@ u32 SpecWordsWhy(const SpecKeep &k, const SharedConstants &sc) {
 // sasrt-nx (2026-11-08, sasrt_gpu_export_format_spec): [8]-[11] (cold: export shaders only).
 [[gnu::noinline]] void SasrtExportFormatWords(SasrtSpecWords &s, const ShaderCacheEntry &vs, const FloatConstants &vsc) {
   u32 n = 0;
-  for (u32 bits = vs.memExportConstants[0] & 0x7FFFFFFFu; bits && n < 3; bits &= bits - 1) {
-    const u32 r = u32(std::countr_zero(bits));
+  // Cars 2 (2026-12-24): the first word of 32 registers with one, not c0-c30 only (its exports are c36-c49, so every one
+  // packed its values through the switch over all formats: 7,000 phis in the SPIR-V Eden makes of a skinning shader, two
+  // minutes in AMD's compiler). Constant 946 is the word.
+  u32 word = 0;
+  while (word < 7 && !vs.memExportConstants[word])
+    ++word;
+  for (u32 bits = vs.memExportConstants[word] & 0x7FFFFFFFu; bits && n < 3; bits &= bits - 1) {
+    const u32 bit = u32(std::countr_zero(bits)), r = word * 32 + bit;
     bool literal = false;
     u32 z = 0;
     for (u32 i = 0; i < vs.literalCount; ++i) {
@@ -13193,7 +13201,7 @@ u32 SpecWordsWhy(const SpecKeep &k, const SharedConstants &sc) {
       sasrt::gpu_round::Count(sasrt::gpu_round::kExportFmtSpec, 1, 1);  // left at run time (the 10 s line's /n)
       continue;
     }
-    s.w[8] |= 1u << r;
+    s.w[8] |= 1u << bit;
     // fable2-nx (2026-11-20, the compile storm): only the bits the export reads (shader_common.h memExport: the endian
     // 0-2, the format 8-13, the number format 16-18; the rest of the word is not read). Fable 2's z words differ draw by
     // draw in the bits nothing reads (0x4B0724AA, 0x4B07E6A2, ...), and each value compiled the 420 KB export shader
@@ -13201,6 +13209,8 @@ u32 SpecWordsWhy(const SpecKeep &k, const SharedConstants &sc) {
     s.w[9 + n++] = z & 0x00073F07u;
     sasrt::gpu_round::Count(sasrt::gpu_round::kExportFmtSpec);
   }
+  if (n)
+    s.w[9] |= word << 24;  // Cars 2: over 941's bits (pipeline.cpp takes them apart)
 }
 // asura-nx (v1.0.0): 16-bit fixed-point colour targets (k_16_16 / k_16_16_16_16) with a colour exponent bias: the
 // target found by its EDRAM format too, its biased output clamped to -32..32 (constant 927 = 2 and the GLSL pass
@@ -13419,7 +13429,8 @@ namespace {
                                                               const ShaderCacheEntry *ps_entry,
                                                               const FloatConstants *vsc = nullptr,
                                                               const Targets *targets = nullptr,
-                                                              u32 color_mask = 0xFFFFu) {  // asura-nx
+                                                              u32 color_mask = 0xFFFFu,  // asura-nx
+                                                              bool vs_exports = false) {  // Cars 2 (DrawSummaryOf)
   SasrtSpecWords s{};
   if (!IsDeko3DSw())
     return s;
@@ -13468,16 +13479,16 @@ namespace {
         s.w[7] |= 0x01000000u << i;
     }
   }
-  if (vs_entry && vsc && vs_entry->memExportConstants[0] && sasrt::gpu_round::On(sasrt::gpu_round::kExportFmtSpec))
+  if (vs_exports && vsc && sasrt::gpu_round::On(sasrt::gpu_round::kExportFmtSpec))
     [[unlikely]] SasrtExportFormatWords(s, *vs_entry, *vsc);
   // sasrt-nx (2026-11-08, sasrt_gpu_export_window_ubo; the fourth GPU round): [7] bit 2, a memexport vertex shader's export
   // windows read from the constant buffer (constant 944, pass expwin).
-  if (vs_entry && vs_entry->memExportConstants[0] && sasrt::gpu_round::On(sasrt::gpu_round::kExportWindowUbo)) {
+  if (vs_exports && sasrt::gpu_round::On(sasrt::gpu_round::kExportWindowUbo)) {
     s.w[7] |= 4u;
     sasrt::gpu_round::Count(sasrt::gpu_round::kExportWindowUbo);
   }
   // sasrt-nx (2026-11-09, sasrt_gpu_exp_export_parts): an EXPERIMENT (pixels change): [7] bits 3-5, constant 945.
-  if (vs_entry && vs_entry->memExportConstants[0]) {
+  if (vs_exports) {
     static const int32_t parts = REXCVAR_GET(sasrt_gpu_exp_export_parts);
     s.w[7] |= u32(parts & 31) << 3;
   }
@@ -13881,6 +13892,10 @@ void GatherMemExportStreams(const ShaderCacheEntry *entry, const FloatConstants 
       if (stream.base >= 0x20000000u)
         continue;
       stream.size = std::min(stream.size, 0x20000000u - stream.base);
+      // Cars 2 (2026-12-24): the game gives its skinned meshes' windows index count * stride bytes; the buffer ends
+      // before that (guest/stream_sizes.h), and what lies after it is another buffer or a texture.
+      if (const u32 bytes = StreamSize(stream.base))
+        stream.size = std::min(stream.size, bytes);
       bool known = false;
       for (u32 i = 0; i < count; ++i)
         known |= streams[i].base == stream.base && streams[i].size == stream.size;
@@ -14359,6 +14374,23 @@ ExportRead DrawNeedsExportFlush(const GuestDevice &device, const DrawCall &call,
     return found(ExportRead::Capacity, current);
   }
   return ExportRead::None;
+}
+
+// The pending windows and the draw's textures that overlap them, for the wait's log line.
+std::string DescribeExportRead(const ShaderCacheEntry *vs, const ShaderCacheEntry *ps, const TextureFetch *fetches) {
+  std::string out = "; pending";
+  for (const SlotExports &slot : g_exports)
+    for (const PendingExport &p : slot.pending)
+      out += fmt::format(" {:08X}+{:X}", p.base, p.size);
+  for (u32 bits = (vs ? vs->textureFetchMask : 0) | (ps ? ps->textureFetchMask : 0); bits; bits &= bits - 1) {
+    const u32 r = u32(std::countr_zero(bits));
+    u32 pages[2], sizes[2];
+    TextureGuestExtent(fetches[r], pages, sizes);
+    for (u32 i = 0; i < 2; ++i)
+      if (pages[i] && PendingExportSlots(pages[i] << 12, sizes[i]))
+        out += fmt::format("; texture {} {} {:08X}+{:X}", r, i ? "mips" : "base", pages[i] << 12, sizes[i]);
+  }
+  return out;
 }
 
 // Recreates 'buffer' with at least 'size' bytes when it is smaller.
@@ -16514,8 +16546,30 @@ void LogVsConstants(const ShaderRecord *vs, const FloatConstants &constants) {
   RGPU_INFO("[vsconst] vs {:016X}:{}", it->hash, FormatConstantRange(constants, it->first, it->last));
 }
 
+// Where a logged draw's vertices come from: the draw range, and for each stream its fetch constant's address and size,
+// the guest and host strides, and whether an export window on the GPU supplies it.
+std::string DescribeDrawStreams(const GuestDevice &device, const DrawCall &call, const Geometry &g, const ShaderRecord &vs,
+                                const u32 *shader_strides, const HostVertexLayout &layout, const GpuStreams &gpu) {
+  std::string out = fmt::format("; {} start {} base {} first {} range {}", g.whole ? "whole" : "ranges",
+                                call.indexed ? call.start_index : call.start_vertex, call.base_vertex, g.first_vertex,
+                                g.vertex_range);
+  for (u32 left = layout.used_mask; left; left &= left - 1) {
+    const u32 stream = u32(std::countr_zero(left));
+    const u32 fetch_index = d3d::kFirstVertexFetchIndex + d3d::StreamFetchIndex(stream);
+    const StreamSource src = GetStreamSource(device, call, vs, shader_strides, stream);
+    out += fmt::format("; stream {} {:08X}+{:X} stride {} ({} on the device) host {} elements {}{}{}", stream,
+                       device.VertexFetchWord(fetch_index, 0) & ~3u, device.VertexFetchWord(fetch_index, 1) & 0x3FFFFFCu,
+                       src.stride, u32(device.U8(d3d::kDeviceOffsetStreamStrides + stream)) * 4,
+                       layout.streams[stream].host_stride, layout.streams[stream].elements.size(),
+                       gpu.bytes[stream] ? " from an export" : "", src.held ? " held" : "");
+  }
+  return out;
+}
+
 void DrawLog(const DrawCall &call, const Geometry &geometry, const ShaderRecord *vs, const ShaderRecord *ps,
-             const Targets &targets, const PipelineKey &key, const SharedConstants &sc, u32 export_count) {
+             const Targets &targets, const PipelineKey &key, const SharedConstants &sc, u32 export_count,
+             const GuestDevice &device, const u32 *shader_strides, const HostVertexLayout &layout,
+             const GpuStreams &gpu_streams) {
   static uint32_t ordinal = 0;
   static uint64_t ordinal_frame = 0;
   const uint64_t frame = TextureFrameLocked();
@@ -16534,7 +16588,7 @@ void DrawLog(const DrawCall &call, const Geometry &geometry, const ShaderRecord 
   RGPU_INFO("[drawlog] frame {} draw {}: vs {:016X} ps {:016X} prim {} count {} -> {} {} inst {}{} target {}x{} fmt {} "
             "x{} depth {} dc {:08X} blend {:08X} mask {:X} a2c {} vfetch {} bytes, exports {}; colour at {:08X}, depth at "
             "{:08X}, guest colour format {} key {:X}; viewport {} {} {} {} scissor {} {} {} {} screen space {}; sref "
-            "{:06X}/{:06X} pk {:016X} edram {:X}/{:X}",  // port 437 (Theft4-NX's U22): the stencil words, front/back, and the key's hash; port 608 (kanelynch-nx): the colour / depth EDRAM bases
+            "{:06X}/{:06X} pk {:016X} edram {:X}/{:X} mode {:X} alpha test {} {:.4g} control {:X}{}",  // port 437 (Theft4-NX's U22): the stencil words, front/back, and the key's hash; port 608 (kanelynch-nx): the colour / depth EDRAM bases
             frame, ordinal++, vs ? vs->hash : 0, ps ? ps->hash : 0, call.primitive, call.count,
             geometry.indexed ? "indices" : "vertices", geometry.indexed ? geometry.index_count : geometry.vertex_count,
             geometry.instance_count, call.tessellation ? " tess" : "", c0 ? c0->width : 0, c0 ? c0->height : 0,
@@ -16544,7 +16598,9 @@ void DrawLog(const DrawCall &call, const Geometry &geometry, const ShaderRecord 
             c0 ? int((c0->color_info_word >> 16) & 0xF) : -1, key.reserved,  // ssasr-nx (2026-11-28): 1 = 8_8_8_8_GAMMA
             g_bound.viewport_set ? hv.x : -1.0f, hv.y, hv.width, hv.height, hs.left, hs.top, hs.right, hs.bottom,
             uint32_t(sc.screen_space), key.stencil_ref_mask, key.stencil_ref_mask_bf, XXH3_64bits(&key, sizeof(key)),
-            c0 ? c0->color_info_word & 0xFFF : 0xFFFFu, targets.depth ? targets.depth->color_info_word & 0xFFF : 0xFFFFu);
+            c0 ? c0->color_info_word & 0xFFF : 0xFFFFu, targets.depth ? targets.depth->color_info_word & 0xFFF : 0xFFFFu,
+            key.mode_control, sc.alpha_test_func, sc.alpha_threshold, u32(device.dev().m_ControlPacket.ColorControl),
+            vs ? DescribeDrawStreams(device, call, geometry, *vs, shader_strides, layout, gpu_streams) : std::string());
 }
 
 #if defined(PLUME_DEKO3D)
@@ -19446,7 +19502,8 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
   SpecKeep *sk_ptr = g_spec_cur;  // pgr4-nx (A/B 491): the current keep, or another of the pool below
   const u32 sk_mask = AsuraSpecWrittenTargetsOn() ? (u32(dev.m_ValuesPacket.ColorMask) & 0xFFFFu) : 0xFFFFu;  // asura-nx
   const u32 sk_colors = std::min<u32>(targets.color_count, 4u);
-  const bool sk_cacheable = !(vs->entry && vs->entry->memExportConstants[0]) && ab_off != 172;
+  const bool vs_exports = vs->entry && DrawSummaryOf(*vs).exports;  // Cars 2: by any register, not c0-c31 only
+  const bool sk_cacheable = !vs_exports && ab_off != 172;
   const bool sk_bound = DrawSummaryOf(*vs).bound_fetches;
   const uint64_t sk_dims = Video::TextureSlotDimsEpochLocked();  // ssasr-nx (2026-12-01): the slots' sizes
   // Kept answers made for this state's inputs but the words they read (pgr4-nx: a function of the keep, for 491's).
@@ -19578,7 +19635,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
   SpecKeep &sk = *sk_ptr;
   if (sk_hit && verify) [[unlikely]] {
     const FetchSpec vf = FetchSpecWords(sc, *vs, geometry.per_instance, ab_off);
-    const SasrtSpecWords vw = SasrtSpecWordsOf(sc, vs->entry, ps_entry, &vs_constants, &targets, sk_mask);
+    const SasrtSpecWords vw = SasrtSpecWordsOf(sc, vs->entry, ps_entry, &vs_constants, &targets, sk_mask, vs_exports);
     if (vf.kind != sk.fetch.kind || std::memcmp(vf.types, sk.fetch.types, sizeof(vf.types)) != 0 ||
         std::memcmp(vf.bound, sk.fetch.bound, sizeof(vf.bound)) != 0 ||  // ssasr-nx (2026-11-30)
         std::memcmp(vf.types_hi, sk.fetch.types_hi, sizeof(vf.types_hi)) != 0 ||
@@ -19600,7 +19657,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
     sk.answers_gen = ++g_spec_answers_seq;  // pgr4-nx (A/B 559)
     sk.plain = SasrtPlainFetchMask(sc, ps_entry, vs->entry);  // sasrt-nx (2026-11-08); vivapinata-nx: vs
     sk.clip = SasrtClipBit(sc);  // sasrt-nx (2026-11-08, sasrt_gpu_clip_spec)
-    sk.words = SasrtSpecWordsOf(sc, vs->entry, ps_entry, &vs_constants, &targets, sk_mask);  // sasrt-nx (third round)
+    sk.words = SasrtSpecWordsOf(sc, vs->entry, ps_entry, &vs_constants, &targets, sk_mask, vs_exports);  // sasrt-nx (third round)
     sk.color_mask = sk_mask;  // asura-nx
     sk.dims_epoch = Video::TextureSlotDimsEpochLocked();  // ssasr-nx (2026-12-01)
     sk.valid = sk_cacheable;
@@ -23304,9 +23361,10 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
     if (LogLimited(wait_logged)) {
       static constexpr const char *kReadNames[] = {"none",    "vertex stream", "vertex fetch", "indices",
                                                    "texture", "capacity"};
-      RGPU_WARN("Draw waits for memexport results ({}; VS {:016X}, PS {:016X}{})",
+      RGPU_WARN("Draw waits for memexport results ({}; VS {:016X}, PS {:016X}{}){}",
                 kReadNames[u32(read)], vs->hash, ps ? ps->hash : 0,
-                (slots & (1u << s.frame)) ? ", this frame's: GPU round trip" : "");
+                (slots & (1u << s.frame)) ? ", this frame's: GPU round trip" : "",
+                DescribeExportRead(vs->entry, ps ? ps->entry : nullptr, draw_fetches.f));
     }
     WaitForExportsLocked(slots);
   }
@@ -24136,7 +24194,8 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
   key.reserved = (key.reserved & ~8u) | SasrtClipBit(sc);  // sasrt-nx (2026-11-08, sasrt_gpu_clip_spec)
   {  // sasrt-nx (2026-11-08, the third round: SasrtSpecWordsOf)
     SasrtSpecWords words = SasrtSpecWordsOf(sc, vs->entry, ps_entry, &vs_constants, &targets,
-                                            AsuraSpecWrittenTargetsOn() ? key.color_mask : 0xFFFFu);
+                                            AsuraSpecWrittenTargetsOn() ? key.color_mask : 0xFFFFu,
+                                            vs->entry && DrawSummaryOf(*vs).exports);  // Cars 2
 #if defined(PLUME_DEKO3D)
     if (!pushed)
       words.w[35] &= ~80u;  // ssasr-nx (2026-12-01): the preshader's registers are pushed only (PushPreshaderLocked)
@@ -24177,7 +24236,7 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
       const u32 m = (key.color_mask >> (4 * i)) & 0xF;
       partial |= m != 0 && m != 0xF;
     }
-    const bool exports = (vs->entry && vs->entry->memExportConstants[0]) || (ps && ps->entry && ps->entry->memExportConstants[0]);
+    const bool exports = (vs->entry && DrawSummaryOf(*vs).exports) || (ps && ps->entry && DrawSummaryOf(*ps).exports);
     {  // blur-nx (2026-11-13, #47's census): shaders indexing their float constants (all bits set), else the reads
       const auto all_set = [](const uint32_t *m) {
         for (int w = 0; w < 8; ++w)
@@ -24478,7 +24537,7 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
   if (vs_constants_log) [[unlikely]]
     LogVsConstants(vs, vs_constants);
   if (draw_log) {
-    DrawLog(call, geometry, vs, ps, targets, key, sc, export_count);
+    DrawLog(call, geometry, vs, ps, targets, key, sc, export_count, device, shader_strides, declaration->layout, gpu_streams);
     if (DiagSkipShaders(vs ? vs->hash : 0, ps ? ps->hash : 0)) [[unlikely]]
       return true;  // ssasr-nx (2026-11-28): banjo_renut_diag_skip_shaders
   }

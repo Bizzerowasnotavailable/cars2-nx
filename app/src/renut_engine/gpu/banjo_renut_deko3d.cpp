@@ -1157,6 +1157,7 @@ void InstallShaderCache() {
   options.stripRestart = Deko3DStripRestartOn();
   options.vsOutputs = Deko3DVsOutputsOn();
   options.uamFlags = Deko3DUamFlags();
+  options.hostShaderDksh = !EmulatorShadersOn();  // Cars 2 (2026-12-24)
   options.logMisses = REXCVAR_GET(banjo_deko3d_log_misses);  // banjo-nx (2026-11-20)
   options.logEveryCompile = REXCVAR_GET(s4ep2_deko3d_log_every_compile);  // S4ep2-XBLA-nx
   options.mergeBarriers = Deko3DBarrierMergeOn();  // banjo-nx (2026-10-19, GPU)

@@ -147,6 +147,14 @@ Every change to upstream files is marked `SwitchWakerHD patch N`.
    defs single registers in `nv50_ir_ra.cpp`'s `texConstraintGM107`), the others an HMUL2 (a * (1, 0)) and an HFMA2
    (b * (0, 1) + that). The 51 host shaders' DKSH stayed byte-identical.
 
+16. **No folded scale** (cars2-nx, 2026-12-24; `mesa-imported/codegen/nv50_ir_peephole.cpp`
+   `ConstantFolding::tryCollapseChainedMULs`): banjo flag 1073741824 keeps a multiply by a power of two an instruction of
+   its own, instead of folding it into another FMUL's scale field. For emulators only: Eden's translator (seen in its
+   e6bedeeef9) takes FMUL's scale in FTZ mode alone, and patch 14's multiplies are FMZ, so it could not build the pipeline
+   and left out every draw with it. Off by default; `cars2_emulator_shaders` sets it together with no PRMT (flag 1 off),
+   which Eden does not have either. Checked on 430 of Cars 2's shaders: scaled FMULs 35 -> 0 and PRMT 0 with the flags
+   1073743294, 2,797,824 -> 2,798,080 bytes of DKSH; with the default flags all 430 are byte-identical to the uam before.
+
 Check: `uam_dksh_test` (`-DWWHD_UAM_TEST=ON`) compiles a directory of GLSL files in one process and
 compares the DKSH bytes with reference files written by the `uam` tool (target `uam_tool`), one
 process per shader.

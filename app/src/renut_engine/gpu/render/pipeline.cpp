@@ -347,7 +347,8 @@ std::unique_ptr<plume::RenderPipeline> Build(const PipelineKey &key, const Pipel
   // ilomilo-nx (2026-11-25, ilomilo_renut_gs_no_clip): key bit 3 of reserved clear is exactly when the vertex shader
   // gets constant 929 = 0 below (sasrt_gpu_clip_spec: no plane), so it writes no clip distance: the geometry shader
   // then writes none either (the usual one passed the unwritten output on, which Ryujinx clipped with).
-  const bool gs_no_clip = VertexShaderWritesNoClip(key);
+  // Cars 2 (2026-12-24, cars2_emulator_shaders): none under a clip plane either where no geometry shader can read it.
+  const bool gs_no_clip = VertexShaderWritesNoClip(key) || banjo::renut_gpu::EmulatorShadersOn();
   if (key.rectangle_list)
     desc.geometryShader = gs_no_clip && s.rectangle_list_noclip_gs ? s.rectangle_list_noclip_gs.get()
                                                                    : s.rectangle_list_gs.get();
@@ -535,7 +536,9 @@ std::unique_ptr<plume::RenderPipeline> Build(const PipelineKey &key, const Pipel
     }
     if (key.sasrt_words[8]) {  // sasrt-nx (2026-11-08, sasrt_gpu_export_format_spec)
       for (uint32_t k = 0; k < 4; ++k)
-        spec[spec_count++] = plume::RenderSpecConstant(940 + k, key.sasrt_words[8 + k]);
+        spec[spec_count++] = plume::RenderSpecConstant(940 + k, key.sasrt_words[8 + k] & (k == 1 ? 0x00FFFFFFu : ~0u));
+      if (const uint32_t word = key.sasrt_words[9] >> 24)  // Cars 2 (2026-12-24): 940's bits are c(32 * word) up
+        spec[spec_count++] = plume::RenderSpecConstant(946, word);
     }
     if (key.sasrt_words[7] & 4u)  // sasrt-nx (2026-11-08, sasrt_gpu_export_window_ubo; the fourth round)
       spec[spec_count++] = plume::RenderSpecConstant(944, 1);
@@ -773,7 +776,9 @@ constexpr char kListMagic[4] = {'R', 'N', 'P', 'L'};
 // bound_fetch_words[16] and fetch_types_hi[12] (fetches 4-15; ssasr_gpu_vfetch_*). A version 8 list of port 419's (320
 // bytes) is kept with its fetch_types_hi moved to the new place, a version 7 one the same way as before (the new fields
 // generic until the draws record them again); ssasr-nx's own version 8 lists (472 bytes) have this layout already.
-constexpr u32 kListVersion = 9;
+// Cars 2 (2026-12-24): 10, the memexport shaders' formats in every key ([8]-[11], [7] bit 2). A version 9 list is kept but
+// for those shaders' pipelines without them, which no draw takes any more.
+constexpr u32 kListVersion = 10;
 constexpr u32 kListV3KeySize = 184;  // the key up to output_trim
 constexpr u32 kListV4KeySize = 192;  // the key up to reserved
 constexpr u32 kListV5KeySize = 216;  // the key up to fetch_pad
@@ -1182,8 +1187,10 @@ std::vector<std::unique_ptr<Job>> LoadList() {
                            : header.version == 8 && header.key_size == kListV8KeySize ? kListV8KeySize  // port 461
                            // port 461: ssasr-nx's own version 8 (this key's layout already): kept whole
                            : header.version == 8 && header.key_size == sizeof(PipelineKey) ? u32(sizeof(PipelineKey))
+                           : header.version == 9 && header.key_size == sizeof(PipelineKey) ? u32(sizeof(PipelineKey))
                                                                                      : 0;
-  const bool v3 = old_key_size != 0;  // an older list to convert (version 3, 4, 5, 6, 7 or 8)
+  const bool v3 = old_key_size != 0;  // an older list to convert (version 3, 4, 5, 6, 7, 8 or 9)
+  u32 old_exports = 0;  // Cars 2: the pipelines a version 10 list leaves out
   const bool v8_419 = header_ok && header.version == 8 && header.key_size == kListV8KeySize;  // port 461
   if (!valid && !v3) {
     std::error_code ec;
@@ -1227,16 +1234,25 @@ std::vector<std::unique_ptr<Job>> LoadList() {
       std::memcpy(converted.data() + o + sizeof(u32), data, data_size);
     }
     auto job = std::make_unique<Job>();
-    if (DecodeRecord(data, data_size, *job) && seen.insert(job->hash).second)
-      jobs.push_back(std::move(job));
+    if (DecodeRecord(data, data_size, *job)) {
+      const auto *vs = static_cast<const ShaderCacheEntry *>(job->key.vertex_shader);
+      if (v3 && vs && !job->key.sasrt_words[8] &&
+          std::any_of(std::begin(vs->memExportConstants), std::end(vs->memExportConstants), [](u32 m) { return m != 0; })) {
+        converted.resize(converted.size() - sizeof(u32) - data_size);
+        ++old_exports;
+      } else if (seen.insert(job->hash).second) {
+        jobs.push_back(std::move(job));
+      }
+    }
     at += size;
   }
   if (v3) {
     std::ofstream rewrite(path, std::ios::binary | std::ios::trunc);
     if (rewrite)
       rewrite.write(converted.data(), std::streamsize(converted.size()));
-    RGPU_INFO("Pipeline list {}: version {}, {} pipelines kept as version {} (the new key fields generic)",
-              path.string(), header.version, jobs.size(), kListVersion);
+    RGPU_INFO("Pipeline list {}: version {}, {} pipelines kept as version {} (the new key fields generic), {} memexport "
+              "ones without their formats left out",
+              path.string(), header.version, jobs.size(), kListVersion, old_exports);
   }
   // Records of shaders this build lacks stay out of 'listed': a later build
   // that has them lists the pipelines again.
@@ -1471,11 +1487,19 @@ inline uint32_t AsuraGenericKeptWord7() {
   return keep;
 }
 
+// Cars 2 (2026-12-24): a memexport shader's formats (sasrt_words[8]-[11], constants 940-943 and 946) and its windows'
+// constant ([7] bit 2, 944) stay in the generic pipeline's key: they are the same at every draw of the shader, and the one
+// without them packs every value by any format (Eden: two minutes in the driver's compiler for each such shader).
+constexpr uint32_t kExportWord7 = 4u;
+inline bool ExportWord(uint32_t i) { return i >= 8 && i < 12; }
+
 bool Specialised(const PipelineKey &key) {
   if (key.alpha_func || key.tess_kind || key.fetch_pad)  // port 44: fetch_pad, constant 926
     return true;
-  const uint32_t kept7 = AsuraGenericKeptWord7();  // asura-nx: 0 with the key off
+  const uint32_t kept7 = AsuraGenericKeptWord7() | kExportWord7;  // asura-nx: 0 with the key off
   for (uint32_t i = 0; i < 20; ++i) {  // sasrt-nx (2026-11-08, the third round)
+    if (ExportWord(i))
+      continue;
     // asura-nx: the clamps a generic fallback keeps are not a specialisation.
     const uint32_t w = (i == 7) ? (key.sasrt_words[7] & ~kept7) : key.sasrt_words[i];
     if (w)
@@ -1803,8 +1827,10 @@ static plume::RenderPipeline *GetPipelineSlow(const PipelineKey &key, const Pipe
     generic.tess_kind = 0;
     generic.fetch_pad = 0;  // port 44 (sasrt_gpu_plain_fetches)
     std::memset(generic.sasrt_words, 0, sizeof(generic.sasrt_words));  // sasrt-nx (2026-11-08, the third round)
-    if (const uint32_t kept7 = AsuraGenericKeptWord7())  // asura-nx: keep 990 clamp7e3 & 927 fixed16
-      generic.sasrt_words[7] = key.sasrt_words[7] & kept7;
+    // asura-nx: keep 990 clamp7e3 & 927 fixed16; Cars 2: a memexport's formats and windows
+    generic.sasrt_words[7] = key.sasrt_words[7] & (AsuraGenericKeptWord7() | kExportWord7);
+    for (uint32_t i = 8; i < 12; ++i)
+      generic.sasrt_words[i] = key.sasrt_words[i];
     std::memset(generic.bound_fetch_words, 0, sizeof(generic.bound_fetch_words));  // ssasr-nx (2026-11-30)
     plume::RenderPipeline *pipeline = GetPipelineLocked(generic, inputs);
     if (state == SpecState::Pending) {

@@ -34,6 +34,7 @@
 #include "renut_engine/gpu/guest/guest_memory.h"
 #include "renut_engine/gpu/guest/guest_records.h"
 #include "renut_engine/gpu/guest/resources.h"
+#include "renut_engine/gpu/guest/stream_sizes.h"
 #include "renut_engine/gpu/log.h"
 #include "renut_engine/gpu/backend/queued.h"
 #include "renut_engine/gpu/backend/render_thread.h"
@@ -805,9 +806,55 @@ BANJO_RENUT_HOOK_RAW(sub_8232DFA8) {
 // with the vertex fetch constants (address, size; two words each) of up to three streams from
 // stream r4, read from up to three D3DVertexBuffer headers (Format at +0x18). The game never calls
 // D3DDevice_SetStreamSource, so the device's vertex fetch constants keep their reset value and the
-// 3D draws read no vertex data. Mirror the six words of the packet into the device's constants,
-// the stream sources, and the stream strides (from the device's bound vertex declaration: the
-// game's declarations pack one vertex per stream, and the shader cache has no strides).
+// 3D draws read no vertex data. Mirror the six words of the packet into the device's constants and
+// the stream sources. The strides come from the shader's own bind (D3DVertexShader_Bind at 0x827F5B48);
+// only a shader without one takes them from the device's declaration here (its packed vertex).
+//
+// The headers are two permanent ones in the render context (+420, +452): the game writes only the address
+// into them, and their size stays 64 MB - 4 for every stream. With that size every stream reached over
+// every memexport window (a wait for the GPU in the middle of each title frame) and over pages written
+// all the time (no stream kept as a whole buffer). The mesh records know the real size (guest/stream_sizes.h).
+namespace {
+// The table of guest/stream_sizes.h: an address (high half) and its bytes in one 64-bit word a slot, never torn.
+constexpr u32 kStreamSizeSlots = 1u << 14;
+constexpr u32 kStreamSizeProbes = 8;
+std::atomic<uint64_t> g_stream_sizes[kStreamSizeSlots];
+
+inline u32 StreamSizeHome(u32 address) { return (address * 2654435761u) >> 18; }
+}  // namespace
+
+namespace renut::gpu {
+void NoteStreamSize(u32 address, u32 bytes) {
+  if (!address || !bytes || bytes > 0x3FFFFFCu)
+    return;
+  const uint64_t entry = uint64_t(address) << 32 | bytes;
+  const u32 home = StreamSizeHome(address);
+  for (u32 i = 0; i < kStreamSizeProbes; ++i) {
+    auto &slot = g_stream_sizes[(home + i) & (kStreamSizeSlots - 1)];
+    const uint64_t e = slot.load(std::memory_order_relaxed);
+    if (e == entry)
+      return;
+    if (!e || u32(e >> 32) == address) {
+      slot.store(entry, std::memory_order_relaxed);
+      return;
+    }
+  }
+  g_stream_sizes[home].store(entry, std::memory_order_relaxed);
+}
+
+u32 StreamSize(u32 address) {
+  const u32 home = StreamSizeHome(address);
+  for (u32 i = 0; i < kStreamSizeProbes; ++i) {
+    const uint64_t e = g_stream_sizes[(home + i) & (kStreamSizeSlots - 1)].load(std::memory_order_relaxed);
+    if (!e)
+      return 0;
+    if (u32(e >> 32) == address)
+      return u32(e);
+  }
+  return 0;
+}
+}  // namespace renut::gpu
+
 namespace {
 u32 DeclElementBytes(u32 type) {
   switch (type & 0x3Fu) {  // Xenos vertex format (render/vertex_format.cpp GetFormatInfo)
@@ -827,36 +874,41 @@ u32 DeclElementBytes(u32 type) {
 BANJO_RENUT_HOOK_RAW(sub_827DFF88) {
   const u32 device_va = ctx.r3.u32;
   const u32 stream = ctx.r4.u32;
-  const u32 vb1 = ctx.r5.u32, vb2 = ctx.r7.u32, vb3 = ctx.r9.u32;
+  const u32 vbs[3] = {ctx.r5.u32, ctx.r7.u32, ctx.r9.u32};
   ::banjo::renut_gpu::PreservedNonVolatiles banjo_keep_(ctx);
-  const u32 ring_before = device_va ? LoadU32(device_va + native::off::Ring) : 0;
   __imp__sub_827DFF88(ctx, base);
-  if (!device_va || !ring_before || stream >= 16)
+  // The ring as the call left it, at the last of the four words that close the packet: the call may have moved to a new
+  // ring segment before it wrote (0x827E56B0), so the words are found from their end.
+  const u32 ring = device_va ? LoadU32(device_va + native::off::Ring) : 0;
+  if (!ring || stream >= 16)
     return;
   native::Device dev = native::DeviceAt(device_va);
   if (!dev)
     return;
   u32 words[6];
   for (u32 i = 0; i < 6; ++i)
-    words[i] = LoadU32(ring_before + 12u + i * 4u);
+    words[i] = LoadU32(ring - 36u + i * 4u);
   const u32 first = ((95u - stream) / 3u) * 3u;
   for (u32 j = 0; j < 3; ++j) {
     const u32 index = first + j;
     if (index < d3d::kFirstVertexFetchIndex || index > 95)
       continue;
     const u32 slot = index - d3d::kFirstVertexFetchIndex;
+    u32 size_word = words[j * 2 + 1];
+    if (const u32 bytes = StreamSize(words[j * 2] & ~3u))
+      size_word = (size_word & ~0x3FFFFFCu) | (bytes & 0x3FFFFFCu);
     dev.SetW(native::off::VertexFetch + slot * 8u, words[j * 2]);
-    dev.SetW(native::off::VertexFetch + slot * 8u + 4u, words[j * 2 + 1]);
+    dev.SetW(native::off::VertexFetch + slot * 8u + 4u, size_word);
     dev.Dirty(3, uint64_t(1) << (31u - index / 3u));
   }
   // Stream sources: GetStreamSource reads the vertex buffer header's CPU base and size from them.
-  const u32 vbs[3] = {vb1, vb2, vb3};
   for (u32 j = 0; j < 3; ++j) {
     const u32 s = stream + j;
     if (s < 16 && vbs[j])
       dev.SetW(native::off::StreamSources + s * 4u, vbs[j]);
   }
-  // Stream strides: from the bound declaration's elements per stream (packed vertex).
+  // Stream strides, for a shader without a bind of its own (sub_8235A808 leaves its declaration on the device):
+  // from the declaration's elements per stream (packed vertex).
   const u32 decl_va = dev.W(d3d::kDeviceOffsetVertexDeclaration);
   const auto *decl = FindRecord<VertexDeclarationRecord>(decl_va, RecordKind::VertexDeclaration);
   for (u32 j = 0; j < 3; ++j) {
@@ -883,6 +935,28 @@ BANJO_RENUT_HOOK_RAW(sub_827DFF88) {
       dev.Dirty(2, 0x80000);
     }
   }
+}
+// Cars 2 (2026-12-24): the mesh record builder (0x82349D08, r3 the mesh). The record it returns (mesh + 128) has the
+// address of up to two vertex streams (+4, +8) with their strides (+16, +18, halfwords), and the source stream of a
+// skinned mesh's memexport pass (+52, stride +56, vertices +64). Each stream's data block ([mesh + 260][i]) has its
+// vertex count at +20 (the game's own size of a block, 0x8233C648, is that times the stride).
+BANJO_RENUT_HOOK_RAW(sub_82349D08) {
+  const u32 mesh = ctx.r3.u32;
+  ::banjo::renut_gpu::PreservedNonVolatiles banjo_keep_(ctx);
+  __imp__sub_82349D08(ctx, base);
+  const u32 record = ctx.r3.u32;
+  if (!mesh || !record)
+    return;
+  const u32 streams = std::min((LoadU32(mesh + 232u) >> 24) & 0x7Fu, 2u);
+  const u32 blocks = LoadU32(mesh + 260u);
+  const u32 strides = LoadU32(record + 16u);
+  for (u32 i = 0; i < streams && blocks; ++i) {
+    const u32 block = LoadU32(blocks + i * 4u), address = LoadU32(record + 4u + i * 4u);
+    if (block && address)
+      NoteStreamSize(d3d::CpuToGpuAddress(address), LoadU32(block + 20u) * (i ? strides & 0xFFFFu : strides >> 16));
+  }
+  if (const u32 source = LoadU32(mesh + 284u) ? LoadU32(record + 52u) : 0)
+    NoteStreamSize(d3d::CpuToGpuAddress(source), LoadU32(record + 64u) * (LoadU32(record + 56u) >> 16));
 }
 // asura-nx: HRESULT D3DDevice_BeginIndexedVertices(D3DDevice*, D3DPRIMITIVETYPE, INT BaseVertexIndex, UINT NumVertices,
 //     UINT IndexCount, D3DFORMAT IndexDataFormat, UINT VertexStreamZeroStride, void **ppIndexData, void **ppVertexData):
@@ -976,18 +1050,20 @@ BANJO_RENUT_UNHOOKED_HOOK_SHARED(sub_82237FE8, D3DDevice_BeginExport_hook);  // 
 BANJO_RENUT_UNHOOKED_HOOK_SHARED(sub_82237D80, D3DDevice_EndExport_hook);  // D3DDevice_EndExport  // katamari-nx: not hooked (D3DDevice_EndExport: as above)
 BANJO_RENUT_UNHOOKED_HOOK(sub_824E9428, D3DDevice_Present_hook);  // D3DDevice_Present  // katamari-nx: N&B sub_826352B8, D3DDevice_Present: SynchronizeToPresentationInterval sub_824E89E8, Resolve sub_824F12B8, KickOff sub_824E0298, then Swap sub_824E8E90; sig 0.43/0.26  // cars2: not hooked
 BANJO_RENUT_HOOK_RAW(sub_8235A808) {  // Cars 2 game shader-bind helper (handle in r3)
-  // The cached shader-state entry (0x8235A568) holds the vertex declaration at +12. Its fast
-  // shader-pair setter binds the shaders from the entry but never writes the device's declaration
-  // slot, so mirror the entry's declaration into the device for the coming draw.
+  // The cached shader-state entry (0x8235A568) holds the vertex shader at +8 and the declaration it was bound to at
+  // +12. Its fast shader-pair setter never writes the device's declaration slot; the game's slow path beside it sets
+  // no declaration (0x827E7E68 with 0), so the draw fetches as the shader was bound (D3DVertexShader_Bind: declaration
+  // and strides). The same here; a shader without a recorded bind gets the entry's declaration.
   {
     const u32 handle = ctx.r3.u32 & 0xFFFFu;
     const u32 thread0 = LoadU32(ctx.r13.u32);
     const u32 gctx = thread0 ? LoadU32(thread0 + 0xA0) : 0;
     const u32 dev_va = gctx ? LoadU32(gctx + 0x50) : 0;
     const u32 gbase = LoadU32(0x82CAC844);
-    const u32 decl = gbase ? LoadU32(gbase + 0x14F6C + handle * 20 + 12) : 0;
+    const u32 entry = gbase ? gbase + 0x14F6C + handle * 20 : 0;
+    const u32 decl = entry ? LoadU32(entry + 12) : 0;
     if (dev_va && decl)
-      native::SetVertexDeclaration(native::DeviceAt(dev_va), decl);
+      native::SetVertexDeclaration(native::DeviceAt(dev_va), LastBindingOf(LoadU32(entry + 8)) ? 0u : decl);
   }
   ::banjo::renut_gpu::PreservedNonVolatiles banjo_keep_(ctx);
   __imp__sub_8235A808(ctx, base);

@@ -2734,7 +2734,7 @@ namespace plume {
         shader->glsl = std::make_shared<Deko3DGlslSource>();  // banjo-nx (2026-11-01): kept until a loader is set
         shader->glsl->kept = countedText(std::string(glsl, header.glslSize));
         const std::string &text = *shader->glsl->kept;
-        if (header.dkshSize)
+        if (header.dkshSize && g_deko3dOptions.hostShaderDksh)
             shader->defaultDksh.assign(reinterpret_cast<const uint8_t *>(glsl) + header.glslSize,
                                        reinterpret_cast<const uint8_t *>(glsl) + header.glslSize + header.dkshSize);
         shader->usage = parseUsage(text);

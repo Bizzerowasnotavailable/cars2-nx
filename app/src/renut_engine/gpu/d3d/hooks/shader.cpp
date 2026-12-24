@@ -1172,6 +1172,10 @@ void D3DVertexShader_Bind_hook(u32 shader_va, u32 declaration_va, mapped_u32 str
 BANJO_RENUT_HOOK(sub_827E9750, D3DDevice_CreateVertexShader_hook);  // D3DDevice_CreateVertexShader  // katamari-nx: N&B sub_826377C0, signature 0.85 (next 0.55)  // cars2: 824D6120->827E9750
 BANJO_RENUT_HOOK(sub_827E9528, D3DDevice_CreatePixelShader_hook);  // D3DDevice_CreatePixelShader  // katamari-nx: N&B sub_826375D8, D3DDevice_CreatePixelShader: CreateVertexShader takes sub_824D6120 (0.85); this one's next best, 0.66  // cars2: 824D6010->827E9528
 BANJO_RENUT_HOOK(sub_827E7F70, D3DDevice_CreateVertexDeclaration_hook);  // D3DDevice_CreateVertexDeclaration  // katamari-nx: N&B sub_826379A0, signature 0.77 (next 0.47)  // cars2: 824D4C50->827E7F70
-BANJO_RENUT_UNHOOKED_HOOK(sub_8263FBD0, D3DVertexShader_Bind_hook);  // D3DVertexShader_Bind  // katamari-nx: not hooked (D3DVertexShader_Bind: no clear counterpart (sig 0.35/0.28))
+// Cars 2 (2026-12-24): D3DVertexShader_Bind at 0x827F5B48, in the form with Flags. The game's shader pair cache
+// (0x8235A568) binds a clone of each vertex shader to a declaration and to stream strides, and its draws rely on that
+// bind alone: 0x8235D580 binds one position-only declaration with strides 12, 16 and 24 for the depth prepass and the
+// shadow maps, so no stride can be read off the declaration.
+BANJO_RENUT_HOOK(sub_827F5B48, D3DVertexShader_Bind_flags_hook);  // D3DVertexShader_Bind
 BANJO_RENUT_HOOK(sub_827E9658, XGRegisterVertexShader_hook);  // XGRegisterVertexShader  // katamari-nx: N&B sub_826376C8, signature 0.91 (next 0.32)  // cars2: 824D4838->827E9658
 BANJO_RENUT_HOOK(sub_827E7AA0, XGRegisterPixelShader_hook);  // XGRegisterPixelShader  // cars2: CreatePixelShader (0x827E9528) calls 0x827E7AA0, the pixel shader header and registration

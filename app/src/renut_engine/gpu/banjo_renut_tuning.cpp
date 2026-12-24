@@ -2589,6 +2589,40 @@ REXCVAR_DEFINE_BOOL(renut_deko3d_uam_mul_zero_wins, true, "Renut",
                     "Port 612 (uam patch 14; false: flag 536870912): the GPU's multiplies follow the Xenos' rule, 0 "
                     "times anything is 0 (FMUL.FMZ / FFMA.FMZ, no cost). false: IEEE products (another DKSH cache)")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// Cars 2 (2026-12-24): Eden's shader translator (seen in its e6bedeeef9) has no PRMT, takes FMUL's power-of-two scale in
+// FTZ mode only (uam patch 14's multiplies are FMZ) and reads no clip distance in a geometry shader. It skips a pipeline
+// with one of them, and what it draws or dispatches: 29 graphics pipelines of the title, its two rectangle lists under a
+// clip plane, and stream_convert_cs, so skinned meshes drew whatever their stream buffer held (that run lost the GPU).
+// With this on, uam writes none of the three: shifts for PRMT, a multiply more where a scale was folded, the host shaders
+// compiled here from their GLSL (Deko3DOptions::hostShaderDksh) and the geometry shaders without the clip distance. The
+// same results, a little slower; a DKSH cache file of its own (the flags are in its name).
+REXCVAR_DEFINE_STRING(cars2_emulator_shaders, "auto", "Cars 2",
+                      "Shader code an emulator's translator can build (Eden: no PRMT, no scaled FMUL.FMZ, no clip distance "
+                      "read in a geometry shader). auto: on where the secure monitor does not know the hardware type "
+                      "(Eden and its relatives; every console answers), on, or off")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+bool EmulatorShadersOn() {
+  static const bool on = [] {
+    const std::string mode = REXCVAR_GET(cars2_emulator_shaders);
+    if (mode == "on" || mode == "true")
+      return true;
+    if (mode != "auto")
+      return false;
+#if defined(__SWITCH__)
+    if (R_FAILED(splInitialize()))
+      return false;
+    u64 type = 0;
+    const Result result = splGetConfig(SplConfigItem_HardwareType, &type);
+    splExit();
+    REXLOG_INFO("[cars2] emulator shader code (cars2_emulator_shaders): {} (hardware type {}, result 0x{:X})",
+                R_FAILED(result) ? "on" : "off", type, u32(result));
+    return R_FAILED(result);
+#else
+    return false;
+#endif
+  }();
+  return on;
+}
 unsigned Deko3DUamFlags() {
   // PRMT (1), offsets in the load (2), the shift distribution (4), the input interpolation cache (8), the choice
   // per pixel shader (16), value numbering (32) keeping the interpolations (128), no reconvergence around uniform
@@ -2628,6 +2662,9 @@ unsigned Deko3DUamFlags() {
   // Port 612 (uam patch 14): IEEE products only when the key is false.
   if (!REXCVAR_GET(renut_deko3d_uam_mul_zero_wins))
     flags |= 536870912u;
+  // Cars 2 (2026-12-24): no PRMT and no folded scale.
+  if (EmulatorShadersOn())
+    flags = (flags & ~1u) | 1073741824u;
   return flags;
 }
 // banjo-nx (2026-10-27): the background threads' core: the system core when the process has it

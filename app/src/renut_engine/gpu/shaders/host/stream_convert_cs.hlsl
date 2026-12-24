@@ -38,39 +38,32 @@ RWByteAddressBuffer g_Buffers[3] : register(u0, space0);
 
 static const uint kStreamBuffer = 2;
 
+// Cars 2 (2026-12-24): the two export buffers by constant indices. With the push's own index, Eden cannot tie the address to a
+// buffer: it read the stream buffer instead, so no converted vertex was right there.
 uint LoadSource(uint address)
 {
-    return g_Buffers[g_Push.source].Load(address);
-}
-
-// SwapDword in vertex_format.cpp.
-uint SwapWord(uint value, uint endian)
-{
-    if (endian == 1) // 8in16
-        return ((value & 0x00FF00FFu) << 8) | ((value >> 8) & 0x00FF00FFu);
-    if (endian == 2) // 8in32
-        return (value << 24) | ((value << 8) & 0x00FF0000u) | ((value >> 8) & 0x0000FF00u) | (value >> 24);
-    if (endian == 3) // 16in32
-        return (value << 16) | (value >> 16);
+    uint value;
+    [branch] if (g_Push.source == 0)
+        value = g_Buffers[0].Load(address);
+    else
+        value = g_Buffers[1].Load(address);
     return value;
 }
 
-// DecodeComponent in vertex_format.cpp.
-float DecodeComponent(uint word, uint shift, uint bits, bool isSigned, bool isInteger)
+// SwapDword in vertex_format.cpp, for four words: 1 8in16, 2 8in32 (8in16, then the halves exchanged), 3 16in32.
+uint4 SwapWords(uint4 value, uint endian)
 {
-    const uint raw = bits == 32 ? word : (word >> shift) & ((1u << bits) - 1u);
-    if (isSigned)
-    {
-        const int value = bits == 32 ? int(raw) : (int(raw << (32 - bits)) >> (32 - bits));
-        if (isInteger)
-            return float(value);
-        const float maxValue = bits == 32 ? 2147483647.0f : float((1u << (bits - 1)) - 1u);
-        return max(float(value) / maxValue, -1.0f);
-    }
-    if (isInteger)
-        return float(raw);
-    return float(raw) / (bits == 32 ? 4294967295.0f : float((1u << bits) - 1u));
+    const uint4 bytes = ((value & 0x00FF00FFu) << 8) | ((value >> 8) & 0x00FF00FFu);
+    const uint4 v = select((endian - 1u < 2u).xxxx, bytes, value);
+    return select((endian >= 2u).xxxx, (v << 16) | (v >> 16), v);
 }
+
+// Four packed shift counts of 5 bits.
+uint4 Shifts(uint packed)
+{
+    return (packed >> uint4(0, 5, 10, 15)) & 31u;
+}
+#define SHIFTS(x, y, z, w) ((x) | ((y) << 5) | ((z) << 10) | ((w) << 15))
 
 [numthreads(64, 1, 1)]
 void main(uint3 id : SV_DispatchThreadID)
@@ -97,112 +90,80 @@ void main(uint3 id : SV_DispatchThreadID)
         // mode says so).
         const uint words = (layout >> 19) & 7;
         for (uint i = 0; i < words; ++i)
-            g_Buffers[kStreamBuffer].Store(dst + i * 4, SwapWord(LoadSource(src + i * 4), endian));
+            g_Buffers[kStreamBuffer].Store(dst + i * 4, SwapWords(LoadSource(src + i * 4).xxxx, endian).x);
         return;
     }
 
-    // ExpandFloat (ExpandElement): components before the swizzle, then the
-    // swizzle constants 0 and 1.
+    // ExpandFloat (ExpandElement, DecodeComponent in vertex_format.cpp): components before the swizzle, then the swizzle
+    // constants 0 and 1. Cars 2 (2026-12-24): one decoder for the four components, its shifts and scales chosen by the
+    // format, in place of a switch that wrote it out 25 times (400 KB of SPIR-V in Eden, over a minute and a half in AMD's
+    // compiler). The same values.
     const uint format = type & 0x3F;
-    const bool isSigned = (type >> 8) & 1;
-    const bool isInteger = (type >> 9) & 1;
-    // Port 164 (from fnxf_xiii, its note of 2026-10-27): the components as four scalars and the swizzle's pick a switch,
-    // not a float[6] indexed at run time (uam put that array in local memory: 5 KB of scratch a warp). The same values.
-    float c0 = 0.0f, c1 = 0.0f, c2 = 0.0f, c3 = 1.0f;
-    const uint w0 = SwapWord(LoadSource(src), endian);
-    switch (format)
+    const bool isSigned = ((type >> 8) & 1) != 0;
+    const bool isInteger = ((type >> 9) & 1) != 0;
+    // Bit f (f - 32 from 32 on) of a mask is format f: 6 8_8_8_8, 7 2_10_10_10, 16 10_11_11, 17 11_11_10, 25 16_16,
+    // 26 16_16_16_16, 31 16_16_FLOAT, 32 16_16_16_16_FLOAT, 33 32, 34 32_32, 35 32_32_32_32, 36 32_FLOAT, 37 32_32_FLOAT,
+    // 38 32_32_32_32_FLOAT, 57 32_32_32_FLOAT.
+    const uint bit = 1u << (format & 31u);
+    const bool high = format >= 32u;
+    // The words past the first: 26, 32, 34, 37 two; 57 three; 35, 38 four.
+    const bool3 more = (select(high.xxx, uint3(0x0200006Du, 0x02000048u, 0x00000048u),
+                               uint3(0x04000000u, 0u, 0u)) & bit) != 0u;
+    uint4 w = uint4(LoadSource(src), 0, 0, 0);
+    [branch] if (more.x)
     {
-    case 6: // 8_8_8_8
-        c0 = DecodeComponent(w0, 0, 8, isSigned, isInteger);
-        c1 = DecodeComponent(w0, 8, 8, isSigned, isInteger);
-        c2 = DecodeComponent(w0, 16, 8, isSigned, isInteger);
-        c3 = DecodeComponent(w0, 24, 8, isSigned, isInteger);
-        break;
-    case 7: // 2_10_10_10
-        c0 = DecodeComponent(w0, 0, 10, isSigned, isInteger);
-        c1 = DecodeComponent(w0, 10, 10, isSigned, isInteger);
-        c2 = DecodeComponent(w0, 20, 10, isSigned, isInteger);
-        c3 = DecodeComponent(w0, 30, 2, isSigned, isInteger);
-        break;
-    case 16: // 10_11_11
-        c0 = DecodeComponent(w0, 0, 11, isSigned, isInteger);
-        c1 = DecodeComponent(w0, 11, 11, isSigned, isInteger);
-        c2 = DecodeComponent(w0, 22, 10, isSigned, isInteger);
-        break;
-    case 17: // 11_11_10
-        c0 = DecodeComponent(w0, 0, 10, isSigned, isInteger);
-        c1 = DecodeComponent(w0, 10, 11, isSigned, isInteger);
-        c2 = DecodeComponent(w0, 21, 11, isSigned, isInteger);
-        break;
-    case 25: // 16_16
-        c0 = DecodeComponent(w0, 0, 16, isSigned, isInteger);
-        c1 = DecodeComponent(w0, 16, 16, isSigned, isInteger);
-        break;
-    case 26: // 16_16_16_16
-    {
-        const uint w1 = SwapWord(LoadSource(src + 4), endian);
-        c0 = DecodeComponent(w0, 0, 16, isSigned, isInteger);
-        c1 = DecodeComponent(w0, 16, 16, isSigned, isInteger);
-        c2 = DecodeComponent(w1, 0, 16, isSigned, isInteger);
-        c3 = DecodeComponent(w1, 16, 16, isSigned, isInteger);
-        break;
-    }
-    case 31: // 16_16_FLOAT
-        c0 = f16tof32(w0);
-        c1 = f16tof32(w0 >> 16);
-        break;
-    case 32: // 16_16_16_16_FLOAT
-    {
-        const uint w1 = SwapWord(LoadSource(src + 4), endian);
-        c0 = f16tof32(w0);
-        c1 = f16tof32(w0 >> 16);
-        c2 = f16tof32(w1);
-        c3 = f16tof32(w1 >> 16);
-        break;
-    }
-    case 33: // 32
-    case 34: // 32_32
-    case 35: // 32_32_32_32
-        c0 = DecodeComponent(w0, 0, 32, isSigned, isInteger);
-        if (format != 33)
-            c1 = DecodeComponent(SwapWord(LoadSource(src + 4), endian), 0, 32, isSigned, isInteger);
-        if (format == 35)
+        w.y = LoadSource(src + 4);
+        [branch] if (more.y)
         {
-            c2 = DecodeComponent(SwapWord(LoadSource(src + 8), endian), 0, 32, isSigned, isInteger);
-            c3 = DecodeComponent(SwapWord(LoadSource(src + 12), endian), 0, 32, isSigned, isInteger);
+            w.z = LoadSource(src + 8);
+            [branch] if (more.z)
+                w.w = LoadSource(src + 12);
         }
-        break;
-    case 36: // 32_FLOAT
-    case 37: // 32_32_FLOAT
-    case 38: // 32_32_32_32_FLOAT
-    case 57: // 32_32_32_FLOAT
-        c0 = asfloat(w0);
-        if (format != 36)
-            c1 = asfloat(SwapWord(LoadSource(src + 4), endian));
-        if (format == 38 || format == 57)
-            c2 = asfloat(SwapWord(LoadSource(src + 8), endian));
-        if (format == 38)
-            c3 = asfloat(SwapWord(LoadSource(src + 12), endian));
-        break;
-    default:
-        break;
     }
-    uint4 result;
-    [unroll]
-    for (uint i = 0; i < 4; ++i)
-    {
-        const uint pick = (type >> (10 + 3 * i)) & 7;  // 0-3 the components, 5: 1; 4 and the rest read 0
-        float v = 0.0f;
-        switch (pick)
-        {
-        case 0: v = c0; break;
-        case 1: v = c1; break;
-        case 2: v = c2; break;
-        case 3: v = c3; break;
-        case 5: v = 1.0f; break;
-        default: break;
-        }
-        result[i] = asuint(v);
-    }
+    w = SwapWords(w, endian);
+
+    // Each component's word, moved up to its top bit and back down to its width.
+    const bool whole = format >= 33u;                     // a component a word
+    const bool halves2 = (format == 26u) | (format == 32u);  // two words of two halves
+    const uint4 s = select(whole.xxxx, w, select(halves2.xxxx, w.xxyy, w.xxxx));
+    uint up = SHIFTS(16, 0, 16, 0), down = SHIFTS(16, 16, 16, 16);
+    up = select(format == 6u, SHIFTS(24, 16, 8, 0), up);
+    down = select(format == 6u, SHIFTS(24, 24, 24, 24), down);
+    up = select(format == 7u, SHIFTS(22, 12, 2, 0), up);
+    down = select(format == 7u, SHIFTS(22, 22, 22, 30), down);
+    up = select(format == 16u, SHIFTS(21, 10, 0, 0), up);
+    down = select(format == 16u, SHIFTS(21, 21, 22, 0), down);
+    up = select(format == 17u, SHIFTS(22, 11, 0, 0), up);
+    down = select(format == 17u, SHIFTS(22, 21, 21, 0), down);
+    up = select(whole, 0u, up);
+    down = select(whole, 0u, down);
+    const uint4 down4 = Shifts(down);
+    const uint4 top = s << Shifts(up);
+    const uint4 raw = top >> down4;
+    float4 v = select(isSigned.xxxx, float4(int4(top) >> down4), float4(raw));
+    // Normalised: over the largest value of the width (as the constant 1 / it: what uam makes of a division by one).
+    float4 scale = select(isSigned, 1.0f / 2147483647.0f, 1.0f / 4294967295.0f).xxxx;                       // 32
+    scale = select(down4 == 16u, select(isSigned, 1.0f / 32767.0f, 1.0f / 65535.0f).xxxx, scale);
+    scale = select(down4 == 21u, select(isSigned, 1.0f / 1023.0f, 1.0f / 2047.0f).xxxx, scale);            // 11
+    scale = select(down4 == 22u, select(isSigned, 1.0f / 511.0f, 1.0f / 1023.0f).xxxx, scale);             // 10
+    scale = select(down4 == 24u, select(isSigned, 1.0f / 127.0f, 1.0f / 255.0f).xxxx, scale);              // 8
+    scale = select(down4 == 30u, select(isSigned, 1.0f, 1.0f / 3.0f).xxxx, scale);                         // 2
+    const float4 normal = v * scale;
+    v = select(isInteger.xxxx, v, select(isSigned.xxxx, max(normal, -1.0f), normal));
+    // The float formats: the halves widened, the words as they are.
+    uint4 c = asuint(v);
+    c = select(((format == 31u) | (format == 32u)).xxxx, asuint(f16tof32(raw)), c);
+    c = select((format >= 36u).xxxx, s, c);
+    // The components the format has; the others 0, 0, 0 and 1.
+    const uint4 present = select(high.xxxx, uint4(0x0200007Fu, 0x0200006Du, 0x02000049u, 0x00000049u),
+                                 uint4(0x860300C0u, 0x860300C0u, 0x040300C0u, 0x040000C0u)) & bit;
+    c = select(present != 0u, c, uint4(0, 0, 0, asuint(1.0f)));
+
+    const uint4 pick = (type >> uint4(10, 13, 16, 19)) & 7;  // 0-3 the components, 5: 1; 4 and the rest read 0
+    uint4 result = select(pick == 5u, asuint(1.0f).xxxx, uint4(0, 0, 0, 0));
+    result = select(pick == 3u, c.wwww, result);
+    result = select(pick == 2u, c.zzzz, result);
+    result = select(pick == 1u, c.yyyy, result);
+    result = select(pick == 0u, c.xxxx, result);
     g_Buffers[kStreamBuffer].Store4(dst, result);
 }

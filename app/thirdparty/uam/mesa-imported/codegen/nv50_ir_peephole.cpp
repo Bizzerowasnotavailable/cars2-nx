@@ -32,6 +32,7 @@
 extern "C" {
 #include "util/u_math.h"
 }
+extern "C" unsigned nv50_ir_get_banjo_flags();  // Cars 2: flag 1073741824 below
 
 namespace nv50_ir {
 
@@ -908,7 +909,9 @@ ConstantFolding::tryCollapseChainedMULs(Instruction *mul2,
          // "b = mul a, imm; d = mul b, c" fold below, is part of the product. Upstream checked f alone and overwrote that
          // postFactor with e, losing a power of two (Lost Planet 3's DOF downsample PS 3A34F86A69F1CAB5: rgb x4). The
          // combined exponent is checked now; out of +-3 there is no fold and mul2 stays. tools/tests/uam_chained_mul_test.py.
-         if (prog->getTarget()->isPostMultiplySupported(OP_MUL, f * exp2f(mul1->postFactor), e)) {
+         // Cars 2 (2026-12-24): flag 1073741824: no fold (an emulator whose FMUL has no scale in FMZ mode).
+         if (!(nv50_ir_get_banjo_flags() & 1073741824u) &&
+             prog->getTarget()->isPostMultiplySupported(OP_MUL, f * exp2f(mul1->postFactor), e)) {
             // c = mul a, b
             // d = mul c, imm   -> d = mul_x_imm a, b
             mul1->postFactor = e;
@@ -935,7 +938,8 @@ ConstantFolding::tryCollapseChainedMULs(Instruction *mul2,
          if (!insn->src(s2).mod && !insn->src(t2).getImmediate(imm1))
             mul2 = insn;
       // Port 521 (lp3-nx's uam patch 9): likewise the consumer's own postFactor (from an earlier fold into it).
-      if (mul2 && prog->getTarget()->isPostMultiplySupported(OP_MUL, f * exp2f(mul2->postFactor), e)) {
+      if (mul2 && !(nv50_ir_get_banjo_flags() & 1073741824u) &&
+          prog->getTarget()->isPostMultiplySupported(OP_MUL, f * exp2f(mul2->postFactor), e)) {
          mul2->postFactor = e;
          mul2->setSrc(s2, mul1->src(t));
          if (f < 0)
@@ -2546,6 +2550,7 @@ LateAlgebraicOpt::visit(Instruction *i)
 // latency 6 (nv50_ir_target_gm107.cpp getLatency), 4194304 a phi uniform where its block is reached only through
 // uniform branches (UniformJoins below, with 256), 8388608 the register rescue from 40 registers with DomCSE's costly-only
 // form (DekoCompiler::TryRescue, with 2048).
+// Cars 2 (2026-12-24): 1073741824 no power of two folded into a multiply's post-factor (tryCollapseChainedMULs).
 static unsigned banjoFlags = 1471;
 } // namespace nv50_ir
 extern "C" void nv50_ir_set_banjo_flags(unsigned flags) { nv50_ir::banjoFlags = flags; }

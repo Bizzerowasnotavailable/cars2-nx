@@ -863,19 +863,26 @@ float4 tfetch3DBias(uint resourceDescriptorIndex, uint samplerDescriptorIndex, f
 }
 
 // Fetches with denormalized coordinates (texCoordDenorm) address texels; sample with UVs instead.
+// Cars 2 (2026-12-24): a whole coordinate is a texel's edge (its skinning reads row r of bone b's matrix at (b, r) of a 41x3
+// texture), and after this division and the GPU's own multiplication by the size it can fall on the texel before: an AMD GPU
+// returned the wrong one for 121 of those 123, and Xenia saw it on NVIDIA. 1.5/1024 of a texel more settles it, as
+// rounding_offset does in the SDK's translators (dxbc_translator_fetch.cpp, spirv_translator_fetch.cpp).
+#define RENUT_TEXEL_NUDGE (1.5 / 1024.0)
+
 float2 texelToUV1D(uint resourceDescriptorIndex, float texCoord)
 {
     // 1D textures are uploaded as 2D with a height of 1.
-    return float2(texCoord / getTexture2DSize(resourceDescriptorIndex).x, 0.5);
+    return float2((texCoord + RENUT_TEXEL_NUDGE) / getTexture2DSize(resourceDescriptorIndex).x, 0.5);
 }
 
 float2 texelToUV2D(uint resourceDescriptorIndex, float2 texCoord)
 {
-    return texCoord / getTexture2DSize(resourceDescriptorIndex);
+    return (texCoord + RENUT_TEXEL_NUDGE) / getTexture2DSize(resourceDescriptorIndex);
 }
 
 float3 texelToUV3D(uint resourceDescriptorIndex, float3 texCoord)
 {
+    texCoord += RENUT_TEXEL_NUDGE;
     if (isStackedTexture(resourceDescriptorIndex))
         return texCoord / float3(getStackedTextureDimensions(resourceDescriptorIndex));
     return texCoord / getTexture3DSize(resourceDescriptorIndex);
