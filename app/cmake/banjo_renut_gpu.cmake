@@ -75,6 +75,9 @@ if(REXGLUE_PLATFORM_SWITCH)
     # The game shaders' GLSL for deko3d (tools/deko3d_shader_package.py), embedded next to the SPIR-V cache.
     set(BANJO_DEKO3D_GLSL_CPP "${_banjo_renut_shaders}/deko3d_glsl_switch.cpp" CACHE FILEPATH
         "The deko3d GLSL package's source (tools/deko3d_shader_package.py)" FORCE)
+    # Cars 2 (2026-12-25): the same shaders' base variants, compiled (tools/cars2_base_dksh.py).
+    set(CARS2_BASE_DKSH_CPP "${_banjo_renut_shaders}/deko3d_base_dksh_switch.cpp" CACHE FILEPATH
+        "The compiled base shaders' source (tools/cars2_base_dksh.py)" FORCE)
     set(BANJO_RENUT_SHADER_CACHE_CPP "${_banjo_renut_shaders}/shader_cache_switch.cpp" CACHE FILEPATH
         "Renut's shader cache for the Switch build (from a PC build: tools/renut_switch_shader_cache.py)" FORCE)
     function(banjo_renut_shader_cache_override TARGET)
@@ -113,6 +116,12 @@ if(REXGLUE_PLATFORM_SWITCH)
     if(EXISTS "${BANJO_DEKO3D_GLSL_CPP}")
         target_sources(banjo_renut_gpu PRIVATE "${BANJO_DEKO3D_GLSL_CPP}")
         set_source_files_properties("${BANJO_DEKO3D_GLSL_CPP}" PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+        if(EXISTS "${CARS2_BASE_DKSH_CPP}")  # Cars 2 (2026-12-25)
+            target_sources(banjo_renut_gpu PRIVATE "${CARS2_BASE_DKSH_CPP}")
+            set_source_files_properties("${CARS2_BASE_DKSH_CPP}" PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+        else()
+            message(WARNING "No ${CARS2_BASE_DKSH_CPP}: draws will wait for shader compiles (tools/cars2_base_dksh.py)")
+        endif()
     elseif(BANJO_RENUT_RELEASE_SHADERS)
         message(STATUS "banjo: no GLSL package in the NRO (BANJO_RENUT_RELEASE_SHADERS): deko3d_glsl.bin beside it")
     else()

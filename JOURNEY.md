@@ -792,9 +792,9 @@ Tools: ReXGlue SDK, the renut ultimate base (deko3d), and Rust disc tooling.
     in a llvmpipe title-screen run the sasrt GPU round count of
     `sasrt_gpu_export_raster_discard` (132 per 10 s) equals
     `sasrt_gpu_export_no_point_gs`, and `sasrt_gpu_skip_inert_draws` alone is
-    0. Whether Eden's deko3d layer honours the rasterizer-off commands was
-    not measured. The pass cost is the vertex work and the exports, and
-    pixels too if it does not.
+    0. Eden's source hands that state to Vulkan
+    (`rasterizerDiscardEnable`); it was not measured in a running Eden. If it
+    works, the pass cost is the vertex work and the exports only.
   - Skinning (memexport) draws are all point lists (primitive 1, about 1,500
     vertices a draw). With the diagnostic `sasrt_gpu_diag_export_dupes` on
     and tagged with the renderer's frame number (`TextureFrameLocked`; this
@@ -815,15 +815,14 @@ Tools: ReXGlue SDK, the renut ultimate base (deko3d), and Rust disc tooling.
     title-screen run in which the timing layer saw the 4,096 KB pairs. The
     layer shows each pair as two copies from a 4,259,840-byte buffer into a
     4,194,304-byte buffer whose sizes sum to 4 MiB (2,560,000 + 1,634,304;
-    2,756,608 + 1,437,696). Eden's deko3d emulation issues them; the
-    operation behind them is not known.
-- Not proven yet: why the two slow memexport passes cost 8-12 ms each and
-  what Eden's four megabyte copy pair is (see the next section). The plan to
-  copy the result of a repeated skinning draw instead of running the draw
-  again has no target: no skinning draw repeats within a frame (see above).
-  Reusing a result from an earlier frame would also need a check of the
-  vertex data, which the export signature does not make. No fix is in the
-  code yet.
+    2,756,608 + 1,437,696). What issues them is in "The
+    copy pairs and the export loops" below.
+- What the 4 MiB copy pairs are, and the change against them: "The copy pairs
+  and the export loops" below. The plan to copy the result of a repeated
+  skinning draw instead of running the draw again has no target: no skinning
+  draw repeats within a frame (see above). Reusing a result from an earlier
+  frame would also need a check of the vertex data, which the export
+  signature does not make.
 
 ### The export passes and copies of one menu frame, in detail
 
@@ -851,11 +850,159 @@ Tools: ReXGlue SDK, the renut ultimate base (deko3d), and Rust disc tooling.
   after. In that run the two slow passes were 5,053 and 2,527 vertices with
   other pipeline handles: llvmpipe's pass times do not name the GPU's slow
   shader.
-- To find the pair's two buffers, a temporary logging layer
-  (`cars2tmp/layer3`, `vkt3.dll`; logs every buffer creation and every
-  `vkCmdCopyBuffer` of 4 KB or more with buffer ids, offsets and the pass
-  name) is built and ready. Its first run ended when the test PC crashed
-  (below); it has not produced a log yet.
+
+### The copy pairs and the export loops
+
+- **Cause of the copy pairs** (from the sources of Eden `e6bedeeef9` and
+  deko3d; not traced in a running Eden): `DkBarrier_Full` writes a
+  `SetReference` command. Eden answers it with `SignalReference`, which
+  downloads every buffer range the GPU wrote since the last time to the CPU
+  and submits once more. Eden counts a storage buffer that a shader can write
+  as written over its whole bound range, and renut bound its export,
+  readback, converted-stream and fetch-data buffers whole, 4 MiB each. So a
+  full barrier after an export draw copies 4 MiB or more. The runs below fit
+  this: with the two changes the pairs are gone.
+- Two changes in `render/draw.cpp`, each with a key (default on):
+  - `cars2_gpu_small_export_buffers`: those buffers start at 512 KB on deko3d
+    and grow when a frame needs more (logged as `[cars2] ... grows from`).
+  - `cars2_gpu_pending_seed_compute`: an export window's start content that
+    comes from an earlier window is copied by a compute dispatch
+    (`fetch_copy_cs`) and not by the copy engine. The copy engine needed a
+    full barrier before and after.
+- Measured on the CPU-only runners:
+  - Title on llvmpipe, from 119 s on: 1.4-1.7 MB of buffer copies a frame
+    (runs `s21` and `s31`, half resolution), against 30-33 MB before (run
+    `lp1`, full resolution). No 4 MiB pair is left; the largest copy is
+    512 KB in `s21` and 572 KB in `s31`. While the title loads there are
+    still single copies of up to 16 MB. The title picture is right in both
+    runs.
+  - Menu on the Null renderer (run `n20`): 0 engine buffer copies; 3.2 full
+    barriers a frame, against 9.1 before (run `c5`).
+- **The export loops.** Each value that a skinning shader exports ran three
+  loops in its GLSL (pack the components, find the window, store the words)
+  over arrays indexed at run time. The new pass `expflat` in
+  `tools/deko3d_glsl_opt.py` writes the same work as straight-line code. All
+  707 exports in the 168 export shaders had one shape and are rewritten:
+  - loops in uam's TGSI for the 168 shaders: 2,828 before, 0 after;
+  - scratch memory of the shaders without draw constants: 6-12 KB a warp
+    before, 0 after (with the draw constants set it was 0 already);
+  - the slow draws' shader with its draw constants: 18 loops and 27,072 bytes
+    before, 0 loops and 24,064 bytes after.
+  - `tools/expflat_check.py` runs the old and the new GLSL text on random
+    inputs and compares every stored word: 168 shaders, 50,400 runs, 0
+    differences. It finds 11 of 12 errors put in on purpose; the 12th does
+    not change a result (a negative float converts to 0 with or without the
+    `max`).
+  - The pass leaves constant 944 (`sasrt_gpu_export_window_ubo`) without an
+    effect in these shaders: there is no window array any more.
+- Measured with the build that has both the copy changes and `expflat`:
+  - Run `s31` (llvmpipe, 145 s): the title is right, 0 failed shader
+    compiles, no device loss.
+  - Run `n30` (Null, 135 s, the script to Basic Training): no crash, 9 shader
+    compiles at run time, 0 failed, 0 engine buffer copies. It was **not
+    confirmed** that this run reached Basic Training.
+- **Still a guess:** that the loops are why the two slow passes cost 8-12 ms.
+  Their cost on the real GPU was not measured again, and llvmpipe's times say
+  nothing about it.
+- The gain on the real GPU: see the next section.
+
+### The user's real-GPU runs of these changes
+
+The user played the build with the copy changes and `expflat` (`0c5789e4...`)
+in Eden on the real GPU: the first tutorial and a race. No GPU hang and no
+wrong picture was reported. Eden's resolution setting was 1x when it was read
+after the runs. The logs (10 s windows):
+
+| Part | Frames a second | Before |
+|---|---|---|
+| First tutorial (`renut_230.log`) | 46-60 | 15-25 |
+| Menu (`renut_231.log`) | 25-48 | 19-33 (half resolution) |
+| Countdown before the race (`renut_231.log`) | 17-19 | not measured |
+| Race (`renut_231.log`) | 29-37 (the user saw about 40) | not measured |
+
+- The menu, the countdown and the race are now limited by the **render
+  thread**, not by the GPU. Its time a frame fits 4.6 ms + 7.2 us a draw +
+  0.79 ms a skinning (memexport) draw (12 windows, r2 0.97). The countdown has
+  41-54 skinning draws a frame, the race 23-28, the menu 6-16.
+
+### The user's runs of the newest build
+
+The user played the newest build (`18b5978b...`: base shaders in the NRO,
+single export read, `expflat`, copy changes) in Eden on the real GPU on
+2026-12-25 (`renut_247.log`, 15:35-15:43; `renut_248.log`, 15:59). The user's
+report: "performance improved a lot, there are still some slowdowns in some
+areas".
+
+- 0 "a draw waits" lines and 0 device-loss lines in both logs; `eden_log.txt`
+  has no device loss. Windows's list of old GPU reports was not checked again.
+- Frames a second (10 s windows): `renut_247.log` 46 windows, 13.4-60.0 fps,
+  median 38.7; `renut_248.log` 58 windows, 13.9-60.2 fps, median 36.6. Which
+  window is which part of the game was not read out for this note.
+- The CPU time of the exports on the real GPU is in the `memexport GPU work`
+  lines; it was not read out for this note.
+
+### Hangs: draws that waited for the shader compiler
+
+- Every long stop in the two logs with the render thread busy was a draw that
+  waited for uam, the shader compiler: 125 waits, 13.9 s in the race run (one
+  frame of 5.4 s at the countdown) and 3.5 s in the tutorial run. A draw whose
+  own shader variant is not ready takes the shader's base variant meanwhile;
+  these waits were for the base variants themselves, which nothing had
+  compiled yet. Once in the cache file, they do not come back.
+- Fix: `tools/cars2_base_dksh.py` compiles the base variant of each of the
+  1,603 different game shaders on the PC, plus the 24 variants with constants
+  that a draw cannot do without (gamma targets, export registers), and the
+  build puts them into the NRO (2.1 MB). Key `cars2_base_shaders` (default
+  on). All 125 shaders of the logs are in the package.
+- Measured (Null renderer, **empty** shader cache, start to the level, run
+  `n41`): 15 waits, 0.9 s in all, every one in the first 17 seconds (the
+  port's own helper shaders). In the run before the 24 extra variants it was
+  24 waits and 4.8 s.
+- The code from the PC and from the game was compared for 352 shaders: 295 are
+  the same byte for byte, 57 are not. The cause of the 57 is not known. It is
+  not the quick first compile of a waiting draw: 30 of the 57 are not among
+  the waits in the logs.
+- The picture with these shaders (llvmpipe, **empty** shader cache, run
+  `s45`): the title scene is right (tunnel, globe, logo, text, reflections).
+  The menu, the tutorial and a race were not looked at with them.
+
+### The CPU time of a skinning draw
+
+- Cause (from Eden's sources, not traced in a running Eden): a CPU read from
+  memory that the GPU wrote does not take Eden's fast path; each such load is
+  a call into the emulator. The renderer read every export window about eight
+  times that way (a copy, the compares, the write-back to the game's memory).
+- Change: key `cars2_export_read_once` (default on; only under an emulator).
+  The results are copied out once, 32 bytes at a time, and the rest works on
+  the copy.
+- Measured on llvmpipe (title scene, 84-156 skinning draws in 10 s, five
+  windows each): reading, comparing and writing takes 0.30 ms a skinning draw
+  with it (run `s46`) and 0.85 ms without it (`s47`). The user's real-GPU logs
+  gave 0.79 ms a draw before the change. **The gain on a real GPU is not
+  measured.**
+- Preparing the draw is not the cost: 0.02 ms each (Null, `n41`).
+
+### Loading screens
+
+- A CPU profile (`banjo_cpu_profiler`, Null, run `n41`) of the level's loading
+  screen: the thread that draws spends 90 % of the slow frames asleep, in the
+  game's own loop at `0x82356240`. It waits there for the loading thread's
+  next picture and shows the last one again after 60 ms (constant at
+  `0x8210F538`). So 33 and 62 ms a frame are the game's design; the picture
+  moves when the loading thread, 83 % busy with the game's own code, gives a
+  new one. No single function of it takes more than 2 %.
+- The first 30 seconds are a Bink movie decoded by the game's main thread (97
+  % busy).
+- One stop of 1.5-1.7 s before the title stays: game code on both threads
+  (the Flash menu is built there).
+
+### Frame cap
+
+- `frame_cap = "30"` in `cars2.toml` caps the game, for a console at stock
+  clocks. The key came with the base. The default "Game" is no cap here: Cars
+  2 asks for immediate presentation. Checked on the Null renderer in the level: 58.6 fps
+  without it (`n41`), 29.8 fps with it (`n43`, median 33.4 ms). Not checked on
+  a console.
 
 ### GPU hangs on the test PC
 
@@ -876,135 +1023,121 @@ Tools: ReXGlue SDK, the renut ultimate base (deko3d), and Rust disc tooling.
   do not prove that the problem is gone. Test runs on the real GPU are
   therefore short and end by themselves when the GPU stays fully loaded for a
   second or when Eden reports the device loss.
-- On 2026-12-25 at about 12:59 the test PC itself crashed and rebooted during
-  a CPU-only run (Eden with the llvmpipe software driver on the `app/out/switch`
-  build, with the temporary logging layer `vkt3.dll` in Eden's process, no
-  GPU work). The run's files stop at 12:58:55-12:59:15: `cars2tmp/l3/vkt.txt`
-  has only the device line (`device llvmpipe ...`), there is no layer log, and
-  `renut_223.log` ends at 12:59:15.894 (`SetPixelShader dev=B0BE0000
-  shader=40210BC0`). The cause is not known (not checked yet: Windows event
-  log, minidump; a script for it is at `cars2tmp/ev.ps1`). Run no further
-  Eden tests on this PC until the user says so.
+- Windows still lists 14 of these reports again and again (686 entries since
+  2026-12-15), so a new entry in the Application log need not be a new hang;
+  the dump's name has the real date. Seven are code 141, from 2026-12-18 21:55 to
+  2026-12-25 11:10 (run 209). Five are older than these notes' first entry
+  (dumps of 2026-11-08, 2026-11-26 and 2026-12-11; codes `a1000001`, `1a8`,
+  `1b8`; one more pair of `1a8` and `1b8` is from 2026-12-25 08:43).
+
+### The test PC's power-off on 2026-12-25
+
+This is not one of the GPU hangs above.
+
+- Measured (Windows logs, read again after the restart):
+  - The PC went off without a shutdown during a CPU-only run (Eden with
+    llvmpipe, with the logging layer `vkt3.dll`). The game's log ends at
+    12:59:15.894; the next start logged Kernel-Power 41 at 12:59:55.
+  - That event has bugcheck code 0. There is no BugCheck event, no
+    `MEMORY.DMP`, and `C:\Windows\Minidump` is empty, although Windows is set
+    to write a dump.
+  - There is no display driver event and no hardware error (WHEA) event from
+    12:30 to 13:10, and no GPU report newer than run 209 (11:10).
+  - The same kind of event (Kernel-Power 41, bugcheck 0) is logged on
+    2026-11-24 at 18:40, before these notes' first entry.
+- What follows from that: the power was cut suddenly. It was not a blue
+  screen, and nothing points to the GPU driver.
+- Still a guess: power supply or heat under full CPU load. llvmpipe ran with 6
+  threads at that time. Temperatures and voltages were not logged, and the
+  event does not name a cause.
+- Since then the test runner keeps the load low: Eden runs at below-normal
+  priority on 3 logical CPUs (llvmpipe) or 6 (Null), and the runner stops a
+  run when the CPU stays over 96 % for more than 15 s or less than 5 GB of
+  memory is free. Builds run at below-normal priority on 4 logical CPUs. Five
+  runs of 72-146 s (`n20`, `s20`, `s21`, `n30`, `s31`) and three builds ended
+  without a power-off. That does not prove that it cannot happen again.
 
 ### Build state at this stop
 
-- Committed: `hooks/draw.cpp`, `xthread.cpp`, `cpu_profiler_switch.cpp`,
-  `JOURNEY.md`, `README.md`.
-- The new hooks at `0x827E1158` and `0x8235AB78` need the post-codegen pass
-  `tools/direct_calls.py` to see them: generated code from before this day
+| Build | Where | SHA-1 | Tested on |
+|---|---|---|---|
+| Newest: also the base shaders in the NRO and the single export read | `app/out/switch/cars2-nx.nro` and Eden's `switch/cars2-dev/`, 85,516,580 bytes | `18b5978bd20fff7878cad16ce49474cc9d1bea78` | Null, 70 s, empty shader cache (`n50`): no crash, 15 waits. Title scene on llvmpipe (`s45`). The user's real-GPU runs (`renut_247.log`, `renut_248.log`): no shader wait, no device loss |
+| Before it: copy changes and `expflat` | Eden's `switch/cars2-test/`, 83,366,180 bytes | `0c5789e47f8af50e853dbe4d6cc3e492fe20b2f6` | the user's real-GPU runs: first tutorial, menu, race |
+| Old: loading screen fix, wheel fix, simplified hooks | `out/package/` and Eden's `switch/cars2-nx/`, 83,759,396 bytes | `0431000c9609eec295c483fea2f1b6649c81cdb1` | same source as the build of runs 202 and 209 (209 hung the GPU) |
+
+- All three read `cars2.toml` and the shader cache in `switch/cars2-nx/`. That
+  `cars2.toml` is the clean one (`657c3eb1...`); it has no `frame_cap` line
+  yet. `game_root` in `cars2-dev` and `cars2-test` is a link (junction) to the
+  one real copy: remove the link first when you delete such a folder.
+- The newest build (`18b5978b...`) comes from the source of the current
+  commit on `main` (2026-12-25): `render/draw.cpp`, `backend/video.h`,
+  `banjo_renut_deko3d.cpp`, `banjo_renut_gpu.cmake`,
+  `dist/switch/cars2-nx/cars2.toml`, `tools/deko3d_glsl_opt.py`,
+  `tools/switch_shaders.py`, `tools/cars2_base_dksh.py` and
+  `tools/expflat_check.py`.
+- After an update run `python tools/cars2_build.py shaders` before the build:
+  the `expflat` text and the base shaders are made there (the base shaders
+  take about 7 minutes the first time and need Python 3.14).
+- The hooks at `0x827E1158` and `0x8235AB78` need the post-codegen pass
+  `tools/direct_calls.py` to see them: generated code from before 2026-12-25
   calls the game's functions directly and goes past the hooks
   (`python tools/hook_bypass_check.py` finds such calls). Run
   `python tools/cars2_build.py codegen` again after an update.
-- NRO in `out/package/cars2-nx.nro` and in Eden's SD folder: rebuilt on
-  2026-12-25 from commit `2f8ed8ad` (the code of `a49d385d`; only docs
-  changed after it), 83,759,396 bytes, SHA-1
-  `0431000c9609eec295c483fea2f1b6649c81cdb1`. It is the same source as the
-  deleted build of runs 202 and 209 (`0c61a50b...`; the binary differs only by
-  its build stamp) and has the loading screen fix, the wheel fix and the
-  simplified hooks.
-- `app/out/switch` (ELF, map, NRO) was rebuilt from `57c16ae5` after the
-  CPU-only tests: same code, SHA-1 `cb5e900bfc42527261223b722e50a12a8ed16d1f`;
-  its NRO differs from the package one in 50 bytes (the build stamp). It was
-  rebuilt again with this stop's change (the export repeat diagnostic takes
-  the renderer's frame number), build stamp `6eda022290+c`, 83,759,396 bytes,
-  SHA-1 `7aed0c8b368714e49854e93ca465e8a22992fed0`; checked on the Null
-  renderer (menu at 17-50 fps, 2,334-2,718 memexport draws per 10 s, 0
-  repeats within a frame). The 2026-12-24 build (`b4802be2...`) has no loading screen
-  fix. Both can hang the GPU (runs 160-175 and run 209).
 - The audio, save files and a console were not tested.
-- Uncommitted then committed with this note (docs only, no code change):
-  `JOURNEY.md`. `app/out/switch` is still the `7aed0c8b...` build above.
-  `out/package/cars2-nx.nro` and Eden's SD copy (`0431000c...`) were not
-  touched; `cars2.toml` in Eden's SD folder is the clean one (`657c3eb1...`).
 - Temporary test files (not in the repo, `C:/Users/Charlie/AppData/Local/Temp/cars2tmp`):
-  `runt.py` (CPU-only runner, now with `--layerDir`), the timing layer
-  `layer2` and the logging layer `layer3`, dumps `g4/` (real-GPU menu frame),
-  `lp1/` (llvmpipe title), `c3/`, `c4/`, `c5/` (Null runs), `l3/` (the run
-  the PC crashed in).
+  `runt.py` (the CPU-only runner), `cold.sh` and `warm.sh` (a run with an
+  empty or the player's shader cache; the player's is put back after it), the
+  timing layer `layer2`, the logging layer `layer3`, the run folders named
+  above, and the shader set and package from before `expflat`
+  (`glsl_opt_old/`, `renut_switch_old/`).
 
 ## Open work, in order
 
-All of this is for a playable frame rate on the GPU first (items 1-4), then
-reliability and the rest. The menu is GPU-limited (GPU 86-95 % busy at half
-resolution; 19-33 fps); the tutorial runs at 15-25 fps on the GPU. In the
-captured menu frame (50.1 ms) the export passes are 26.2 ms and the copy
-pairs after them 13.7 ms; everything else is about 10 ms. CPU-only runners
-cannot give real GPU times: they show the commands and copy counts, and
-that the picture and the game logic did not change. Each speed gain needs a
-short guarded GPU run afterwards. **The user tests the GPU builds.**
+Where the frame rate stands on the test PC's GPU: "The user's real-GPU runs of
+these changes" and "The user's runs of the newest build" above. The game is
+playable there: the menu, the first tutorial and a race. Slowdowns stay in
+some areas (the menu, loading screens and the race countdown), and there the
+renderer's CPU thread is the limit, not the GPU. CPU-only runners cannot give
+real-GPU speeds: they show commands, counts, and that the picture did not
+change.
 
-1. Cut the price of one skinning draw (memexport pass): 26.2 ms a frame,
-   0.5-12.3 ms each; two draws (`...dc720` pipeline, 2,527 and 5,733
-   vertices) are 20.5 ms of it. Work, in this order:
-   a. Find out whether the two slow passes are a slow shader. Log per export
-      draw in renut (shader hash, vertex count, window bytes, indexed) and,
-      in the layer, the bound pipeline's rasterizer-discard state and the
-      per-pass time (the layer can record `pRasterizationState` at
-      `vkCreateGraphicsPipelines` and log it per pass). Compare on a
-      llvmpipe title run that all export passes have the rasterizer off
-      (the second GPU round's note says the commands are recorded; Eden's
-      handling was never measured). If the slow shader's GLSL is the cause,
-      look at its uam compile line and GLSL size, and what the port's GLSL
-      emits for it (tools/deko3d_glsl_opt.py passes).
-   b. Take the target load/store out of the export passes. The export draws
-      are recorded with the game's 640x360 f51+D32S8 target bound (load op
-      LOAD), but the rasterizer is off and nothing is written. Bind no
-      render targets for the draw: in plume's deko3d draw functions
-      (`plume_deko3d_commands.cpp`, where `discardNextDraw` is used),
-      `dkCmdBufBindRenderTargets(cmd, nullptr, 0, nullptr)` before the draw
-      and the framebuffer's targets again after; a new key
-      (`sasrt_gpu_export_no_targets`, default on), not a gpu-round item
-      (their A/B numbers are fixed). Saves at most the about 0.5 ms floor a
-      pass (about 5.5 ms a frame) if that floor is the load and store.
-      Unknown if deko3d and Eden accept a draw with no targets.
-      Check: llvmpipe title run with layer2 (export passes without
-      attachments, pass times, the title shot the same as `lp1/t120.0.jpg`,
-      no device loss in Eden's log) and a Null run with the script to Basic
-      Training (60 fps cap, no crash, the export counts unchanged).
-   c. Try all export draws of a frame in fewer passes if nothing needs the
-      split per draw (the copies after each pass are one reason for the
-      split: see item 2).
-2. Find and remove Eden's 4 MiB copy pair after each export pass: 13.7 ms a
-   frame (11 pairs, 44 MB), two copies from a 4,259,840-byte Vulkan buffer
-   into a 4,194,304-byte buffer summing to 4 MiB (split e.g.
-   2,560,000 + 1,634,304; 2,756,608 + 1,437,696). It is not from renut's
-   `copyBufferRegion` sites in `render/draw.cpp`; the operation is not
-   known. Work: run the logging layer `layer3` (`runt.py --layerDir layer3`)
-   on a llvmpipe title run to get buffer ids, creation lines and the pair's
-   offsets; find the two buffers (sizes 4 MiB and 4 MiB + 64 KiB; a 16 MiB
-   destination and 8 MiB + 64 KiB sources also appear on the title). If
-   Eden issues the copy, read Eden's source for that copy and change the
-   buffer renut hands to deko3d (size, type, mapped range) or avoid what
-   triggers it. Check: the pairs gone in layer2 output, the title shot the
-   same, a Null run to Basic Training at the 60 fps cap.
+1. Find where the newest build still slows down, from the user's logs
+   (`renut_247.log`, `renut_248.log`): the `memexport GPU work` lines (CPU
+   time of the exports), the render-thread time a frame, and a CPU profile
+   (`banjo_cpu_profiler = true`). The user tests the GPU builds; each change
+   has a key in `cars2.toml` to switch it off (`cars2_base_shaders`,
+   `cars2_export_read_once`, `cars2_gpu_small_export_buffers`,
+   `cars2_gpu_pending_seed_compute`). The `expflat` shaders have none: compare
+   with the old NRO.
+2. If the countdown is still slow after item 1: the CPU time of a skinning
+   draw was 0.79 ms on the render thread, 32-43 ms a frame there (41-54
+   draws). The single export read is made against this. Take a CPU profile of
+   the countdown on the real GPU (`banjo_cpu_profiler = true`) to see what is
+   left.
 3. Copy the previous frame's result for skinning draws that repeat with the
-   same inputs. In the menu all 12 export draws repeat every frame with the
-   same inputs; the gain in gameplay is unknown (moving cars change the
-   matrices). The signature does not compare vertex/index data, so a safe
-   version needs a check that the fetched data did not change (tracked
-   writes to the fetched ranges, or a self-check that still runs the draw
-   and compares the windows). Check: extend `sasrt_gpu_diag_export_dupes` to
-   count "same inputs as the previous frame" on Null runs to the menu and
-   to Basic Training; a self-check under llvmpipe; a Null run for fps and
-   no crash.
-4. Time the tutorial at full resolution: all pass and copy timings are from
-   the menu at 640x360 (one real-GPU capture) or the title (llvmpipe). The
-   goal is 1280x720 gameplay at 15-25 fps. One guarded short GPU run with
-   the timing layer and the tutorial script; the CPU runners can only
-   confirm the export count and fps in Null.
-5. Prove the cause of the GPU hangs (7 in runs 93-209; device loss at 46 s
-   in run 209) and of the test PC's crash on 2026-12-25 12:59 during a
-   CPU-only llvmpipe run with the logging layer (see "GPU hangs on the test
-   PC"), or show with longer runs that they are gone. Check the Windows
-   event log / minidump first (`cars2tmp/ev.ps1`). No test runs until the
-   user says so.
-6. Check the other menu entries and missions, the garage and free play; fix
+   same inputs. Measured: in the menu all 12 export draws repeat every frame.
+   Not known: the gain at the countdown and in a race (moving cars change the
+   matrices). The signature does not compare vertex and index data, so a safe
+   version needs a check that the fetched data did not change. Check: extend
+   `sasrt_gpu_diag_export_dupes` to count "same inputs as the previous frame"
+   on Null runs to the menu and to Basic Training; a self-check under
+   llvmpipe.
+4. Find the cause of the GPU hangs (7 in runs 93-209), or show with longer
+   runs that they are gone. The PC's power-off is a separate problem without
+   a proven cause (see its section); keep the test load low.
+5. Check the other menu entries and missions, the garage and free play; fix
    the rendering gaps seen there.
-7. Check audio (XMA music, speech, effects; it was choppy before the 2026-12-24
+6. Check audio (XMA music, speech, effects; it was choppy before the 2026-12-24
    changes and was not checked since) and save files.
-8. CPU speed: profile-guided and link-time optimisation, the audio threads on
+7. CPU speed: profile-guided and link-time optimisation, the audio threads on
    core 3.
-9. Test on the console.
+8. Test on the console, with and without `frame_cap = "30"`.
+
+If the GPU becomes the limit again (at a higher resolution, or on the
+console): the export passes are recorded with the game's 640x360 target bound
+although the rasterizer is off, and each has its own pass. Drawing them
+without a target, or several in one pass, was not tried. The passes were not
+timed again after `expflat`.
 
 ## Test plan
 

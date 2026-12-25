@@ -11748,7 +11748,8 @@ u32 DescribeBoundFetches(const GuestDevice &device, const DrawCall &call, const 
 bool FetchFromExportWindow(const GuestDevice &device, const DrawCall &call, u32 fetch_index,
                            u32 &slot, uint64_t &offset);
 bool EnsureBuffer(std::unique_ptr<plume::RenderBuffer> &buffer, uint64_t &capacity, uint64_t size,
-                  const plume::RenderBufferDesc &desc_template, const char *name);
+                  const plume::RenderBufferDesc &desc_template, const char *name, uint64_t smallest = 4u << 20);
+uint64_t ExportBufferStart();
 
 // Copies the buffers of the fetch constants the vertex shader reads by address
 // into one allocation and fills their SharedConstants slots. A buffer whose
@@ -12125,7 +12126,7 @@ UploadAllocation UploadVertexFetchData(const GuestDevice &device, const DrawCall
     // The draws before still read the old buffer, retired with the slot.
     if (!EnsureBuffer(s.gpu_fetch_data[s.frame], s.gpu_fetch_data_capacity[s.frame], used + total,
                       plume::RenderBufferDesc::DefaultBuffer(0, AddressableBufferFlags()),
-                      "renut gpu fetch data")) {
+                      "renut gpu fetch data", ExportBufferStart())) {
       return UploadAllocation{};
     }
     used = 0;
@@ -13921,6 +13922,8 @@ struct SlotExports {
   uint64_t used = 0;
 };
 SlotExports g_exports[kFramesInFlight];
+// Cars 2 (2026-12-25): the size the slots' export buffers grow to at their next empty frame (DrawNeedsExportFlush found them full).
+uint64_t g_export_capacity_wanted = 0;
 
 // Port 408 (2026-11-30; Fable 2 NX, github.com/Ad0ky/Fable-2-Recomp Fable2NX c9217e51, its heap corruption fixes of
 // 2026-11-20; renut_export_changed_words): a memory export window is the game's whole stream (its element count times
@@ -13946,6 +13949,12 @@ uint64_t g_export_bytes_kept = 0, g_export_bytes_written = 0, g_export_whole_wri
 // sasrt-nx (2026-12-03, sasrt_export_cpu_wins): the windows not written back because the CPU had changed them since
 // their seed, and their bytes.
 uint64_t g_export_windows_dropped = 0, g_export_cpu_kept = 0;
+// Cars 2 (2026-12-25): CompleteMemExportsLocked's time (map and copy; compare and write-back), for the 10 s line.
+static uint64_t ExportClockNs() {
+  return uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                      std::chrono::steady_clock::now().time_since_epoch()).count());
+}
+uint64_t g_export_read_ns = 0, g_export_apply_ns = 0;
 // sasrt-nx (2026-12-03), SASRT's frames-ahead-1 crash (console, Ocean View, 2.5 min in): sub_827866E0 read a game
 // object's "pointer" at physical 0x16C4AE80 that held float triples (-63.7, -136.5, -77.3, ...: exported skinned
 // positions, stride 12), beside the per-frame dynamic vertex allocations the skinning exports write. The write-back
@@ -14371,6 +14380,10 @@ ExportRead DrawNeedsExportFlush(const GuestDevice &device, const DrawCall &call,
   const uint64_t used = g_exports[s.frame].used;
   if (bytes && used &&
       used + bytes > std::min(s.memexport_capacity[s.frame], s.memexport_readback_capacity[s.frame])) {
+    // Cars 2 (2026-12-25): once per size: the slots' next empty frames get the room (MemExportBufferLocked).
+    g_export_capacity_wanted = std::max<uint64_t>(
+        g_export_capacity_wanted,
+        2 * std::max<uint64_t>(used + bytes, std::min(s.memexport_capacity[s.frame], s.memexport_readback_capacity[s.frame])));
     return found(ExportRead::Capacity, current);
   }
   return ExportRead::None;
@@ -14393,17 +14406,37 @@ std::string DescribeExportRead(const ShaderCacheEntry *vs, const ShaderCacheEntr
   return out;
 }
 
+// Cars 2 (2026-12-25, cars2_gpu_small_export_buffers): the shaders bind these buffers whole, and Eden takes a bound
+// storage buffer the shader writes as written whole: at every guest fence (each submit, each full barrier) it copies all
+// of it back to the CPU. At 4 MB a buffer that was 33 MB and 10 ms a menu frame on the test PC, for about 0.3 MB of
+// results. They start small and grow by doubling. On the console the size makes no difference.
+REXCVAR_DEFINE_BOOL(cars2_gpu_small_export_buffers, true, "Cars 2",
+                    "deko3d renderer: the memory export, readback, converted stream and fetch data buffers start at "
+                    "512 KB and grow when a frame needs more, not at 4 MB: an emulator copies each written one whole to "
+                    "the CPU at every submit. false: 4 MB, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+uint64_t ExportBufferStart() {
+  static const uint64_t start = IsDeko3DSw() && REXCVAR_GET(cars2_gpu_small_export_buffers) ? 512u << 10 : 4u << 20;
+  return start;
+}
+
 // Recreates 'buffer' with at least 'size' bytes when it is smaller.
 bool EnsureBuffer(std::unique_ptr<plume::RenderBuffer> &buffer, uint64_t &capacity, uint64_t size,
-                  const plume::RenderBufferDesc &desc_template, const char *name) {
+                  const plume::RenderBufferDesc &desc_template, const char *name, uint64_t smallest) {
   if (buffer && capacity >= size)
     return true;
-  uint64_t grown = std::max<uint64_t>(capacity * 2, 4u << 20);
+  uint64_t grown = std::max<uint64_t>(capacity * 2, smallest);
   while (grown < size)
     grown *= 2;
   plume::RenderBufferDesc desc = desc_template;
   desc.size = grown;
-  if (buffer)
+  if (buffer && smallest < (4u << 20)) {
+    // Kept for the run: several descriptor sets and memos know these buffers by their pointer, which a freed one's
+    // successor could take. By doubling, the outgrown ones together are smaller than the buffer in use.
+    static std::vector<std::unique_ptr<plume::RenderBuffer>> outgrown;
+    RGPU_INFO("[cars2] {} grows from {} KB to {} KB", name, capacity >> 10, grown >> 10);
+    outgrown.push_back(std::move(buffer));
+  } else if (buffer)
     Video::RetireLocked(std::move(buffer));
   buffer = State().device->createBuffer(desc);
   capacity = buffer ? grown : 0;
@@ -14428,7 +14461,7 @@ plume::RenderBuffer *MemExportBufferSlowLocked(VideoState &s, uint64_t size) {
                                                                           plume::RenderBufferFlag::HOST_CACHED)
                            : plume::RenderBufferDesc::DefaultBuffer(
                                  0, StorageBufferFlags() | AddressableBufferFlags()),
-                    "renut memexport buffer")) {
+                    "renut memexport buffer", ExportBufferStart())) {
     return nullptr;
   }
   if (!had) {
@@ -14442,6 +14475,10 @@ plume::RenderBuffer *MemExportBufferSlowLocked(VideoState &s, uint64_t size) {
 // the slow form built a buffer description at every draw before finding nothing to do.
 inline plume::RenderBuffer *MemExportBufferLocked(VideoState &s, uint64_t size = 256) {
   auto &buffer = s.memexport_buffer[s.frame];
+  // Cars 2 (2026-12-25): a frame that needed more: grown where the slot has no window yet (its windows, and their
+  // readback copies, stay in one buffer).
+  if (!g_exports[s.frame].used && size < g_export_capacity_wanted)
+    size = g_export_capacity_wanted;
   if (buffer && s.memexport_capacity[s.frame] >= size) [[likely]]
     return buffer.get();
   return MemExportBufferSlowLocked(s, size);
@@ -14455,6 +14492,68 @@ struct SeedPiece {
   uint64_t dest = 0;    // in the current slot's export buffer
   u32 size = 0;
 };
+
+// Cars 2 (2026-12-25, cars2_gpu_pending_seed_compute): the pieces below copied by fetch_copy_cs on the 3D engine, as
+// the guest seeds and the readbacks are (sasrt_gpu_fetch_copy_compute, sasrt_gpu_readback_compute): the copy engine
+// needs a full barrier before it (the whole GPU idle, and a deko3d SetReference, which Eden takes as a guest fence: it
+// submits, and copies every written storage buffer back to the CPU). A skinned mesh drawn every frame seeds its window
+// from the frame before's, so that was one per memexport draw. False: nothing recorded, the copy engine's way.
+REXCVAR_DEFINE_BOOL(cars2_gpu_pending_seed_compute, true, "Cars 2",
+                    "deko3d renderer: a memory export window seeded from a pending export's window is copied by a "
+                    "compute dispatch (a wait for the 3D engine), not by the copy engine (a full barrier for each "
+                    "export draw). false: the copy engine, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+bool SeedPiecesComputeLocked(VideoState &s, plume::RenderBuffer *buffer, const std::vector<SeedPiece> &pieces) {
+#if defined(PLUME_DEKO3D)
+  static const bool on = REXCVAR_GET(cars2_gpu_pending_seed_compute);
+  if (!on || !IsDeko3DSw() || !s.fetch_copy_pipeline)
+    return false;
+  for (const SeedPiece &piece : pieces) {
+    if (((piece.source | piece.dest | piece.size) & 3u) || piece.slot > 1 || !s.memexport_buffer[piece.slot] ||
+        piece.size / 4u > 65535u * 64u)
+      return false;
+  }
+  const plume::RenderBuffer *buffers[kFetchCopyBuffers] = {
+      s.memexport_buffer[0] ? s.memexport_buffer[0].get() : buffer,
+      kFramesInFlight > 1 && s.memexport_buffer[1] ? s.memexport_buffer[1].get() : buffer, buffer, buffer};
+  std::unique_ptr<plume::RenderDescriptorSet> &set = s.pending_copy_set[s.frame];
+  if (!set || std::memcmp(buffers, s.pending_copy_set_buffers[s.frame], sizeof(buffers)) != 0) {
+    if (set)
+      Video::RetireLocked(std::move(set));
+    set = detail::CreateFetchCopySet(s);
+    if (!set)
+      return false;
+    for (u32 i = 0; i < kFetchCopyBuffers; ++i)
+      set->setBuffer(i, const_cast<plume::RenderBuffer *>(buffers[i]));
+    std::memcpy(s.pending_copy_set_buffers[s.frame], buffers, sizeof(buffers));
+  }
+  plume::RenderCommandList *cmd = s.command_list;
+  // The export draws that wrote the sources; the copies load them as storage buffers (the global-data cache).
+  banjo::renut_gpu::record::BufferWait(cmd, plume::Deko3DGlobalDataInvalidate, true);
+  cmd->setComputePipelineLayout(s.fetch_copy_layout.get());
+  cmd->setPipeline(s.fetch_copy_pipeline.get());
+  cmd->setComputeDescriptorSet(set.get(), 0);
+  // No piece's destination is another's source (the draw's windows are fresh), nor do two overlap: no order needed. A
+  // piece of this slot is read and written through two bindings of the one buffer.
+  for (const SeedPiece &piece : pieces) {
+    FetchCopyPush push{};
+    push.source = piece.slot;
+    push.source_offset = u32(piece.source);
+    push.dest_offset = u32(piece.dest);
+    push.words = piece.size / 4u;
+    cmd->setComputePushConstants(0, &push, 0, sizeof(push));
+    cmd->dispatch((push.words + 63u) / 64u, 1, 1);
+  }
+  // The export draw writes the windows next (sasrt_gpu_seed_wait_only: a wait alone; every later reader has its own).
+  cmd->barriers(plume::RenderBarrierStage::COMPUTE, static_cast<const plume::RenderBufferBarrier *>(nullptr), 0u);
+  g_bound.pipeline = nullptr;  // the compute pipeline replaced the graphics one
+  g_bound.framebuffer = nullptr;
+  return true;
+#else
+  (void)s, (void)buffer, (void)pieces;
+  return false;
+#endif
+}
 
 // Guest memory lacks what the pending exports will write there, the older
 // slots' and this slot's own earlier draws': copies their windows over the
@@ -14509,6 +14608,8 @@ bool SeedFromPendingExportsLocked(VideoState &s, plume::RenderBuffer *buffer,
     }
   }
   if (pieces.empty())
+    return true;
+  if (SeedPiecesComputeLocked(s, buffer, pieces))
     return true;
 
   // This slot's own pieces go to the scratch buffer first.
@@ -14785,9 +14886,11 @@ bool PrepareMemExportLocked(VideoState &s, const MemExportStream *streams, u32 c
   }
   plume::RenderBuffer *buffer = MemExportBufferLocked(s, total);
   // banjo-nx (2026-10-23, batch 6): CPU-cached (plume's deko3d buffer drops the read range's lines at map).
+  // Cars 2 (2026-12-25): as large as the export buffer, so both grow at the slot's first window only.
   if (!buffer || !EnsureBuffer(s.memexport_readback[s.frame], s.memexport_readback_capacity[s.frame],
-                               total, plume::RenderBufferDesc::ReadbackBuffer(0, plume::RenderBufferFlag::HOST_CACHED),
-                               "renut memexport readback")) {
+                               std::max(total, s.memexport_capacity[s.frame]),
+                               plume::RenderBufferDesc::ReadbackBuffer(0, plume::RenderBufferFlag::HOST_CACHED),
+                               "renut memexport readback", ExportBufferStart())) {
     return false;
   }
   plume::RenderCommandList *cmd = s.command_list;
@@ -15237,7 +15340,7 @@ bool ConvertExportedStreamsLocked(VideoState &s, const GuestDevice &device, cons
                       used + total,
                       plume::RenderBufferDesc::DefaultBuffer(
                           0, StorageBufferFlags() | plume::RenderBufferFlag::VERTEX),
-                      "renut exported streams")) {
+                      "renut exported streams", ExportBufferStart())) {
       return false;
     }
     used = 0;
@@ -25048,6 +25151,26 @@ void CompleteResolveReadbacksLocked(uint32_t slot) {
   list.clear();
 }
 
+// Cars 2 (2026-12-25, cars2_export_read_once): under Eden a load from a page the GPU wrote never takes its fast path: each
+// is a call into the emulator, and each new page takes a lock its GPU thread holds while it draws. CompleteMemExportsLocked
+// read a window about eight times (HoldExport's copy, the 8-byte compares, the 4-byte ones, the write-back). With this it
+// is read once, 32 bytes at a time, into plain memory. The loads are this function's own: Eden recompiles a load that
+// faulted for the slow path for good, and memcpy's would take every other copy with them.
+REXCVAR_DEFINE_BOOL(cars2_export_read_once, true, "Cars 2",
+                    "Under an emulator, the memory exports' results are copied out of the readback buffer once and "
+                    "compared there, not read several times from the buffer (slow in Eden). No effect on a console. "
+                    "false: read in place, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+[[gnu::noinline]] static void ReadGpuWritten(u8 *to, const u8 *from, size_t size) {
+  size_t at = 0;
+#if defined(__aarch64__)
+  for (; at + 32 <= size; at += 32)
+    __asm__ volatile("ldp q0, q1, [%1]\n\tstp q0, q1, [%0]" : : "r"(to + at), "r"(from + at) : "v0", "v1", "memory");
+#endif
+  for (; at < size; ++at)
+    to[at] = *static_cast<const volatile u8 *>(from + at);
+}
+
 void CompleteMemExportsLocked(uint32_t slot) {
   S4CaptureCompleteLocked(slot);  // S4ep2-XBLA-nx: the frame captures' readbacks to their writer
   CompleteResolveReadbacksLocked(slot);  // sasrt-nx (2026-10-30): before the exports' early return
@@ -25061,7 +25184,18 @@ void CompleteMemExportsLocked(uint32_t slot) {
   plume::RenderBuffer *readback = s.memexport_readback[slot].get();
   // banjo-nx (2026-10-23, batch 6): the slot's windows only (the readback buffer is CPU-cached: map drops the lines read).
   const plume::RenderRange read_range(0, exports.used);
+  const uint64_t t0 = ExportClockNs();
   if (const auto *data = readback ? static_cast<const u8 *>(readback->map(0, &read_range)) : nullptr) {
+    static const bool read_once = REXCVAR_GET(cars2_export_read_once) && banjo::renut_gpu::EmulatorShadersOn();
+    if (read_once) {
+      static std::vector<u8> copy;
+      if (copy.size() < exports.used)
+        copy.resize(exports.used);
+      ReadGpuWritten(copy.data(), data, exports.used);
+      data = copy.data();
+    }
+    const uint64_t t1 = ExportClockNs();
+    g_export_read_ns += t1 - t0;
     for (const PendingExport &p : exports.pending) {
       if (banjo::renut_gpu::ExportsHeldOn())  // sasrt-nx (2026-10-21, sasrt_renut_exports_held)
         HoldExport(p.base & 0x1FFFFFFFu, data + p.offset, p.size, g_stream_cache_frame);
@@ -25131,6 +25265,7 @@ void CompleteMemExportsLocked(uint32_t slot) {
       }
     }
     readback->unmap();
+    g_export_apply_ns += ExportClockNs() - t1;
   }
   g_pending_export_count -= u32(exports.pending.size());
   exports.pending.clear();
@@ -25350,6 +25485,8 @@ std::string ConvertReuseReport() {
   const uint64_t windows_dropped = g_export_windows_dropped, cpu_kept = g_export_cpu_kept;  // sasrt-nx (2026-12-03)
   g_export_bytes_written = g_export_bytes_kept = g_export_whole_writes = 0;
   g_export_windows_dropped = g_export_cpu_kept = 0;
+  const double read_ms = double(g_export_read_ns) / 1e6, apply_ms = double(g_export_apply_ns) / 1e6;  // Cars 2
+  g_export_read_ns = g_export_apply_ns = 0;
   m.reused = m.dispatched = 0;
   g_memexport_draws = g_readback_groups = g_seed_bytes = g_exports_in_place = 0;
   return fmt::format("memexport GPU work: {} memexport draws ({:.0f} KB of seeds from guest memory, {} streams written in place, "
@@ -25357,9 +25494,10 @@ std::string ConvertReuseReport() {
                      "groups (banjo_renut_batched_readbacks); exported stream conversions {} dispatched, {} used again "
                      "(banjo_renut_convert_reuse); written back {:.0f} KB the GPU changed, {:.0f} KB kept as the CPU "
                      "left them, {} windows whole (renut_export_changed_words); {} windows ({} bytes) not written "
-                     "back: the CPU changed them since the seed (sasrt_export_cpu_wins)",
+                     "back: the CPU changed them since the seed (sasrt_export_cpu_wins); CPU time: read back in {:.0f} "
+                     "ms, compared and written in {:.0f} ms (cars2_export_read_once)",
                      draws, seed_kb, in_place, groups, dispatched, reused, written_kb, kept_kb, whole, windows_dropped,
-                     cpu_kept);
+                     cpu_kept, read_ms, apply_ms);
 }
 
 // bangaio-nx (2026-10-29): WholeBuffersReport's "kind" split (CountKindWhy) and the ranges drawn without an entry

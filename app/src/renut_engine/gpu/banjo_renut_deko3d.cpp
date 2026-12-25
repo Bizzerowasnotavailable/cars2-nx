@@ -211,6 +211,15 @@ REXCVAR_DEFINE_STRING(s4ep2_prepare_shaders_list, "", "Banjo/Renut",
                       "progress screen; the rest still compile when first drawn. Empty: none, as before. Read at start")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
+// Cars 2 (2026-12-25): 125 draws of the first tutorial and race runs waited for the compiler, nearly all for a shader's
+// base variant (no constants: what a draw takes until its own variant is there); 13.9 s in the race run, 5.4 s in one
+// frame of the countdown.
+REXCVAR_DEFINE_BOOL(cars2_base_shaders, true, "Cars 2",
+                    "deko3d: a shader's base variant is read from the NRO (tools/cars2_base_dksh.py compiled them "
+                    "on the PC) instead of compiled while the draw waits. "
+                    "false: compiled, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
 #if defined(PLUME_DEKO3D)
 #include <plume_deko3d.h>
 #endif
@@ -219,6 +228,10 @@ REXCVAR_DEFINE_STRING(s4ep2_prepare_shaders_list, "", "Banjo/Renut",
 // one, hence weak.
 extern const uint8_t g_deko3dGlslPackage[] __attribute__((weak));
 extern const size_t g_deko3dGlslPackageSize __attribute__((weak));
+// Cars 2 (2026-12-25): the game shaders' base variants, compiled (tools/cars2_base_dksh.py: deko3d_base_dksh_switch.cpp
+// embeds them); absent from builds made without them, hence weak.
+extern const uint8_t g_cars2BaseDksh[] __attribute__((weak));
+extern const size_t g_cars2BaseDkshSize __attribute__((weak));
 
 REXCVAR_DECLARE(std::string, log_level);  // sdk/src/core/logging.cpp
 
@@ -551,6 +564,52 @@ bool DkshUnlockedReadsOn() {
   static std::atomic<int8_t> latch{0};
   return ::rex::LatchedFlag(latch, [] { return bool(REXCVAR_GET(renut_dksh_unlocked_reads)); });
 }
+
+// Cars 2 (2026-12-25): the base variants in the NRO (tools/cars2_base_dksh.py describes the package). Read by any thread:
+// the package and its dictionary never change.
+class BaseDksh {
+ public:
+  static const BaseDksh &Get() {
+    static const BaseDksh package;
+    return package;
+  }
+  bool Has(uint64_t key) const { return Find(key) != nullptr; }
+  bool Read(uint64_t key, std::vector<uint8_t> &dksh) const {
+    const Entry *e = Find(key);
+    ZSTD_DCtx *&dctx = t_dksh_reader.dctx;
+    if (!e || (!dctx && !(dctx = ZSTD_createDCtx())))
+      return false;
+    dksh.resize(e->size);
+    return ZSTD_decompress_usingDDict(dctx, dksh.data(), dksh.size(), data_ + e->offset, e->compressed, dict_) == e->size;
+  }
+
+ private:
+  struct Entry {
+    uint64_t key;
+    uint32_t offset, compressed, size, zero;
+  };
+  BaseDksh() {
+    if (!REXCVAR_GET(cars2_base_shaders) || !g_cars2BaseDksh || !&g_cars2BaseDkshSize || g_cars2BaseDkshSize < 32)
+      return;
+    uint32_t head[8];  // "C2BD", version, count, dictionary size, table offset, data offset, uam flags, 0
+    std::memcpy(head, g_cars2BaseDksh, sizeof(head));
+    if (std::memcmp(head, "C2BD", 4) != 0 || head[1] != 1 || !(dict_ = ZSTD_createDDict(g_cars2BaseDksh + 32, head[3])))
+      return;
+    table_ = reinterpret_cast<const Entry *>(g_cars2BaseDksh + head[4]);
+    data_ = g_cars2BaseDksh + head[5];
+    count_ = head[2];
+    REXLOG_INFO("[cars2] base shaders in the NRO: {} ({} KB)", count_, g_cars2BaseDkshSize >> 10);
+  }
+  const Entry *Find(uint64_t key) const {
+    const Entry *end = table_ + count_;
+    const Entry *e = std::lower_bound(table_, end, key, [](const Entry &a, uint64_t k) { return a.key < k; });
+    return e != end && e->key == key ? e : nullptr;
+  }
+  ZSTD_DDict *dict_ = nullptr;
+  const Entry *table_ = nullptr;
+  const uint8_t *data_ = nullptr;
+  uint32_t count_ = 0;
+};
 
 // Port 525 (lp3-nx): see DkshCache.
 bool DkshStoreUnlockedOn() {
@@ -1204,12 +1263,16 @@ void InstallShaderCache() {
   PreloadTargetBlocks();  // port 699 (street12_target_preload_mb, 0: nothing)
   // banjo-nx (2026-10-23): the index only (asyncCacheReads).
   plume::SetDeko3DShaderCacheContains([](uint64_t key) {
+    if (BaseDksh::Get().Has(key))  // Cars 2 (2026-12-25)
+      return true;
     DkshCache &c = g_cache;
     std::lock_guard<std::mutex> lock(c.mutex);
     return c.file != nullptr && c.index.count(key) != 0;
   });
   plume::SetDeko3DShaderCache(
       [](uint64_t key, std::vector<uint8_t> &dksh) {
+        if (BaseDksh::Get().Read(key, dksh))  // Cars 2 (2026-12-25)
+          return true;
         DkshCache &c = g_cache;
         if (DkshUnlockedReadsOn()) {  // port 473: the lock only to find the record
           long offset = 0;

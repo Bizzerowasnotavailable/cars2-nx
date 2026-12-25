@@ -17,7 +17,8 @@ Steps:
      shader to deko3d SPIR-V and writes the shader cache for the Switch table.
   5. tools/deko3d_shaders.py: SPIRV-Cross -> GLSL -> uam DKSH check.
   6. tools/deko3d_glsl_opt.py and tools/deko3d_shader_package.py:
-     app/out/renut_switch/deko3d_glsl*.{bin,cpp}.
+     app/out/renut_switch/deko3d_glsl*.{bin,cpp}; tools/cars2_base_dksh.py:
+     deko3d_base_dksh*.{bin,cpp}, so that no draw waits for the shader compiler.
   7. tools/renut_switch_shader_cache.py: app/out/renut_switch/shader_cache_switch.cpp.
 """
 from __future__ import annotations
@@ -108,6 +109,10 @@ def main() -> int:
     if args.original:
         return 0
     run([py, root / "tools" / "deko3d_shader_package.py", "--glsl", work / "glsl_opt", "--out", pkg], env=base_env)
+
+    # Cars 2 (2026-12-25): the variants a draw would wait for, compiled for the NRO (about 7 minutes the first time).
+    run([py, root / "tools" / "cars2_base_dksh.py", "--glsl", work / "glsl_opt", "--work", work / "base_dksh",
+         "--out", pkg, "--jobs", str(args.jobs)], env=base_env)
 
     # 7. Switch shader cache from the cache XenosRecomp wrote under app/out/pc.
     if not args.skip_cache:

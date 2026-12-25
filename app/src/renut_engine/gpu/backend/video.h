@@ -313,6 +313,8 @@ struct VideoState {
   std::unique_ptr<plume::RenderDescriptorSet> readback_copy_set[kFramesInFlight];  // sasrt_gpu_readback_compute
   const plume::RenderBuffer *readback_copy_set_buffers[kFramesInFlight][kFetchCopyBuffers] = {};
   const plume::RenderBuffer *seed_copy_set_buffers[kFramesInFlight][kFetchCopyBuffers] = {};
+  std::unique_ptr<plume::RenderDescriptorSet> pending_copy_set[kFramesInFlight];  // cars2_gpu_pending_seed_compute
+  const plume::RenderBuffer *pending_copy_set_buffers[kFramesInFlight][kFetchCopyBuffers] = {};
   std::unique_ptr<plume::RenderBuffer> exported_streams[kFramesInFlight];
   uint64_t exported_streams_capacity[kFramesInFlight] = {};
   uint64_t exported_streams_used[kFramesInFlight] = {};

@@ -3435,6 +3435,155 @@ def pass_expfmt(text):
 
 
 # ---------------------------------------------------------------------------------------------------------------------
+# pass: expflat - Cars 2 (2026-12-25): Renut's memexport (shader_common.h memExport) without loops. Each eM write ran three
+# loops (the components packed by the format's widths, the four export windows searched, the words stored) over arrays
+# indexed at run time, which live in local memory (scratch memory on a PC GPU), each left by breaks. Cars 2's skinning
+# shaders export 4 or 6 values a vertex, all one 32-bit float: the six had 18 loops in uam's code, and Eden's translator
+# makes a structured loop with phis for all it holds of each. The same tests, words and addresses in straight-line code:
+# with the format a constant of the draw (pass expfmt) uam folds it to the draw's one packing. Checked against the old
+# text on random inputs, every format, sign, endian and window (tools/expflat_check.py).
+EXPFLAT_FN = """float dkExpNorm(float v, bool isSigned) { return isSigned ? clamp(v, -1.0, 1.0) : clamp(v, 0.0, 1.0); }
+uint dkExpPart(float v, uint width, bool isSigned, bool isInteger)
+{
+    float top = isSigned ? float((1u << ((width - 1u) & 31u)) - 1u) : float((1u << (width & 31u)) - 1u);
+    float scaled = isInteger ? v : roundEven(dkExpNorm(v, isSigned) * top);
+    return uint(int(scaled)) & ((1u << (width & 31u)) - 1u);
+}
+uint dkExpWord(float v, bool isSigned, bool isInteger)
+{
+    if (isInteger)
+        return isSigned ? uint(int(v)) : uint(max(v, 0.0));
+    return isSigned ? uint(int(dkExpNorm(v, true) * 2147483648.0)) : uint(dkExpNorm(v, false) * 4294967296.0);
+}
+uint dkExpHalves(float a, float b) { return packHalf2x16(vec2(a, 0.0)) | (packHalf2x16(vec2(b, 0.0)) << 16u); }
+uint dkExpSwap(uint v, uint endian)
+{
+    if (endian == 2u)
+        return (v >> 24u) | ((v >> 8u) & 65280u) | ((v << 8u) & 16711680u) | (v << 24u);
+    if (endian == 1u)
+        return ((v >> 8u) & 16711935u) | ((v << 8u) & 4278255360u);
+    if (endian == 3u)
+        return (v >> 16u) | (v << 16u);
+    return v;
+}
+void dkExport(vec4 eA, uint info, vec4 v, uint element)
+{
+    float first = eA.y - 8388608.0;
+    float count = eA.w - 8388608.0;
+    uint index = uint(first) + element;
+    uint format = (info >> 8u) & 63u;
+    bool isSigned = (info & 65536u) != 0u;
+    bool isInteger = (info & 131072u) != 0u;
+    uint endian = info & 7u;
+    uint dwords = 0u;
+    uint w0 = 0u;
+    uint w1 = 0u;
+    uint w2 = 0u;
+    uint w3 = 0u;
+    if (format == 36u) { dwords = 1u; w0 = floatBitsToUint(v.x); }
+    else if (format == 37u) { dwords = 2u; w0 = floatBitsToUint(v.x); w1 = floatBitsToUint(v.y); }
+    else if (format == 38u) { dwords = 4u; w0 = floatBitsToUint(v.x); w1 = floatBitsToUint(v.y); w2 = floatBitsToUint(v.z); w3 = floatBitsToUint(v.w); }
+    else if (format == 31u) { dwords = 1u; w0 = dkExpHalves(v.x, v.y); }
+    else if (format == 32u) { dwords = 2u; w0 = dkExpHalves(v.x, v.y); w1 = dkExpHalves(v.z, v.w); }
+    else if (format == 6u) { dwords = 1u; w0 = dkExpPart(v.x, 8u, isSigned, isInteger) | (dkExpPart(v.y, 8u, isSigned, isInteger) << 8u) | (dkExpPart(v.z, 8u, isSigned, isInteger) << 16u) | (dkExpPart(v.w, 8u, isSigned, isInteger) << 24u); }
+    else if (format == 7u) { dwords = 1u; w0 = dkExpPart(v.x, 10u, isSigned, isInteger) | (dkExpPart(v.y, 10u, isSigned, isInteger) << 10u) | (dkExpPart(v.z, 10u, isSigned, isInteger) << 20u) | (dkExpPart(v.w, 2u, isSigned, isInteger) << 30u); }
+    else if (format == 25u) { dwords = 1u; w0 = dkExpPart(v.x, 16u, isSigned, isInteger) | (dkExpPart(v.y, 16u, isSigned, isInteger) << 16u); }
+    else if (format == 26u) { dwords = 2u; w0 = dkExpPart(v.x, 16u, isSigned, isInteger) | (dkExpPart(v.y, 16u, isSigned, isInteger) << 16u); w1 = dkExpPart(v.z, 16u, isSigned, isInteger) | (dkExpPart(v.w, 16u, isSigned, isInteger) << 16u); }
+    else if (format == 33u) { dwords = 1u; w0 = dkExpWord(v.x, isSigned, isInteger); }
+    else if (format == 34u) { dwords = 2u; w0 = dkExpWord(v.x, isSigned, isInteger); w1 = dkExpWord(v.y, isSigned, isInteger); }
+    else if (format == 35u) { dwords = 4u; w0 = dkExpWord(v.x, isSigned, isInteger); w1 = dkExpWord(v.y, isSigned, isInteger); w2 = dkExpWord(v.z, isSigned, isInteger); w3 = dkExpWord(v.w, isSigned, isInteger); }
+    uint bytes = dwords * 4u;
+    uint address = ((floatBitsToUint(eA.x) & 1073741823u) * 4u) + (index * bytes);
+    uint past = address + bytes;
+    uvec4 s0 = g_UboShared.v[@0u];
+    uvec4 s1 = g_UboShared.v[@1u];
+    uvec4 s2 = g_UboShared.v[@2u];
+    uvec4 s3 = g_UboShared.v[@3u];
+    bool in0 = address >= s0.x && past <= s0.x + s0.y;
+    bool in1 = address >= s1.x && past <= s1.x + s1.y;
+    bool in2 = address >= s2.x && past <= s2.x + s2.y;
+    bool in3 = address >= s3.x && past <= s3.x + s3.y;
+    uint base = in0 ? s0.z - s0.x : (in1 ? s1.z - s1.x : (in2 ? s2.z - s2.x : s3.z - s3.x));
+    uint at = base + address;
+    if (first >= 0.0 && count >= 0.0 && index < uint(count) && dwords != 0u && endian <= 3u && (in0 || in1 || in2 || in3))
+    {
+        uint _1 = dkExpSwap(w0, endian);
+        g_DkMemExport._m0[at >> 2u] = _1;
+        if (dwords > 1u)
+        {
+            uint _2 = dkExpSwap(w1, endian);
+            g_DkMemExport._m0[(at + 4u) >> 2u] = _2;
+        }
+        if (dwords > 2u)
+        {
+            uint _3 = dkExpSwap(w2, endian);
+            uint _4 = dkExpSwap(w3, endian);
+            g_DkMemExport._m0[(at + 8u) >> 2u] = _3;
+            g_DkMemExport._m0[(at + 12u) >> 2u] = _4;
+        }
+    }
+}
+"""
+EXPFLAT_START = '\n    do\n    {'
+EXPFLAT_END = '\n    } while(false);'
+EXPFLAT_INDEX_RE = re.compile(r'\n        uint (_\d+) = uint\([^;\n]+?\)(?: \+ (\d+)u)?;\n\s*if \(\1 >= uint\([^;\n]+\)\)')
+EXPFLAT_VALUE_RE = re.compile(r'\n        vec4 (_\d+) = ([^;\n]+);')
+EXPFLAT_INFO_RE = re.compile(r'\n        uint (_\d+) = ([^;\n]*floatBitsToUint\((_\d+)\.z\)[^;\n]*);')
+EXPFLAT_WINDOWS_RE = re.compile(r'uvec4\[\]\(g_UboShared\.v\[(\d+)u\], g_UboShared\.v\[(\d+)u\], '
+                                r'g_UboShared\.v\[(\d+)u\], g_UboShared\.v\[(\d+)u\]\)')
+
+
+def pass_expflat(text):
+    """Every `do { ... } while(false);` of main that stores to g_DkMemExport is one inlined memExport: its address
+    register, format word, value and element read from its text, the block replaced by a dkExport call. A shader with one
+    of another shape, or whose code after a block reads a variable the block set, keeps its text."""
+    if 'g_DkMemExport._m0[' not in text or 'dkExport(' in text or '\nvoid main()' not in text:
+        return text
+    main_at = text.index('\nvoid main()')
+    head, body = text[:main_at], text[main_at:]
+    if 'g_DkMemExport._m0[' in head:
+        return text
+    out, at, windows, assigned = [], 0, None, set()
+    while True:
+        a = body.find(EXPFLAT_START, at)
+        if a < 0:
+            break
+        b = body.find(EXPFLAT_END, a)
+        if b < 0:
+            return text
+        block = body[a:b]
+        b += len(EXPFLAT_END)
+        if 'g_DkMemExport._m0[' not in block:
+            out.append(body[at:b])
+            at = b
+            continue
+        index, value, info = (r.findall(block) for r in (EXPFLAT_INDEX_RE, EXPFLAT_VALUE_RE, EXPFLAT_INFO_RE))
+        found = EXPFLAT_WINDOWS_RE.findall(block)
+        if [len(x) for x in (index, value, info, found)] != [1, 1, 1, 1] or block.count('g_DkMemExport._m0[') != 1:
+            return text
+        ea = info[0][2]
+        if f'floatBitsToUint({ea}.x)' not in block or (windows and windows != found[0]):
+            return text
+        windows = found[0]
+        out.append(body[at:a])
+        out.append(f'\n    dkExport({ea}, {info[0][1]}, {value[0][1]}, {index[0][1] or 0}u);')
+        assigned |= set(re.findall(r'(?<![\w.])(_\d+)(?:\.[xyzw]+|\[[^\]\n]+\])? \|?= ', block))
+        at = b
+    if not windows or [int(w) for w in windows] != list(range(int(windows[0]), int(windows[0]) + 4)):
+        return text
+    out.append(body[at:])
+    new = ''.join(out)
+    # A variable the blocks set (each export kept its predecessor's address tests) may be left declared, not read.
+    for name in assigned:
+        uses = len(re.findall(r'(?<![\w.])' + name + r'\b', new))
+        declared = re.search(r'\n[ \t]*\w+ ' + name + r';', new)
+        if uses > (1 if declared else 0):
+            return text
+    fn = re.sub(r'@(\d)', lambda m: str(int(windows[0]) + int(m.group(1))), EXPFLAT_FN)
+    return head + '\n' + fn.rstrip('\n') + new
+
+
+# ---------------------------------------------------------------------------------------------------------------------
 # pass: nofxaa — sasrt-nx (2026-11-08, sasrt_smaa_replaces_fxaa, the user's request): the game's FXAA pass (pixel shader
 # 6C215354C35798B8, 1152x544, between the composite and the final 1280x720 pass) as a copy of its centre sample under
 # constant 930 (0 by default: FXAA as before); banjo-nx's SMAA then runs on its target (banjo_renut_smaa_after_ps).
@@ -5163,6 +5312,7 @@ PASSES = [
     ('vfetch', pass_vfetch),  # ssasr-nx (2026-11-30): the shader census, constants 1361-1377, 980-984, 1389-1395 (A/B 308-311)
     ('vfetchbound', pass_vfetchbound),  # port 538 (pgr3-nx's vfetchpgr3): the older XDK's bound-fetch form, after vfetch
     ('expfmt', pass_expfmt),  # sasrt-nx (2026-11-08): the third GPU round, constants 940-943
+    ('expflat', pass_expflat),  # Cars 2 (2026-12-25): after expfmt; expwin then has nothing left to do
     ('logrsqabs', pass_logrsqabs),  # asura-nx: avoid NaN on negative log2/inversesqrt inputs (ASURA_LOG_RSQ_ABS=1)
     ('vskill', pass_vskill),  # vivapinata-nx (2026-11-03): last
     ('expwin', pass_expwin),  # sasrt-nx (2026-11-08): the fourth GPU round, constant 944
@@ -5193,6 +5343,7 @@ if _GLSL_OFF:
 # fetches through constant 975, render/draw.cpp SasrtPlainFetchMask's vs_entry).
 STAGE_OF = {'earlykill': 'frag', 'noearly': 'frag', 'facesign': 'frag', 'clipspec': 'vert', 'nofxaa': 'frag',
             'vsepi': 'vert', 'expwin': 'vert', 'expparts': 'vert', 'stack3d': 'frag', 'fetchendian': 'vert', 'expfmt': 'vert', 'skinonce': 'vert', 'bonesel': 'vert', 'aw4': 'vert', 'lightbranch': 'frag', 'nullps': 'frag', 'gpr32': 'frag', 'earlyz': 'frag', 'txq': 'frag', 'alpha': 'frag', 'alphamask': 'frag', 'earlyhoist': 'frag', 'tess': 'vert', 'vsout': 'vert', 'vszero': 'vert', 'pszero': 'frag', 'fixed16bias': 'frag'}
+STAGE_OF['expflat'] = 'vert'  # Cars 2 (2026-12-25)
 STAGE_OF['invariant'] = 'vert'  # dishonored-nx (port 100)
 STAGE_OF['clamp7e3'] = 'frag'  # dishonored-nx (port 106)
 STAGE_OF['twinsel'] = 'frag'  # banjo-nx (2026-11-23)

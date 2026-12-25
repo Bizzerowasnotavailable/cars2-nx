@@ -20,11 +20,15 @@ from it stays on your computer.
 | Shaders | Works: 1,208 shader containers dumped from the disc's `.tfx` effects, 1,208 compiled, 0 failed; deko3d GLSL + SPIR-V caches built |
 | Switch NRO | Built: `app/out/switch/cars2-nx.nro`, staged in `out/package/` |
 | Game layer (D3D hooks, input, files, audio) | The base's Direct3D hooks and Cars 2's private fast paths are bound to Cars 2's functions. `cars2_emulator_shaders` (auto: on in emulators) keeps shader code to what Eden's translator can build. The audio was not checked after the latest changes. |
-| Eden test, picture seen | Logo movies, opening cutscene, loading screens, title screen with its 3D scene, main menu with its 3D tunnel and skinned cars, and the first tutorial (little or no graphical problems; user's report, 2026-12-25) |
-| Speed | Not playable yet: the main menu runs at 19-34 fps (half resolution) and the first tutorial at 15-25 fps on the test PC's GPU (user's report). A timing run puts 23 ms a frame of the menu in the memexport draw passes and 16 ms in copies and dispatches; no fix is in the code yet |
-| Known problem | Seven test runs hung the PC's GPU, the latest with the current build (run 209, device loss 46 s in, half resolution). The cause is not proven, and both recent builds can hang the GPU. |
+| Playable | Yes, in Eden on the test PC (user's report, 2026-12-25): the main menu, the first tutorial and a race. Not yet tested on a Switch |
+| Eden test, picture seen | Logo movies, opening cutscene, loading screens, title screen with its 3D scene, main menu with its 3D tunnel and skinned cars, the first tutorial (little or no graphical problems) and a race (both: user's report, 2026-12-25) |
+| Speed | In Eden on the test PC's GPU (user's runs, 2026-12-25): first tutorial 46-60 fps, main menu 25-48 fps, race 29-37 fps in the log (about 40 seen), countdown before the race 17-19 fps. The newest build is faster (user's report: "performance improved a lot"); its logs (`renut_247.log`, `renut_248.log`) show 14-60 fps (median 37-39) and no wait for a shader. Slowdowns stay in some areas. The renderer's CPU thread is the limit in the menu, the countdown and the race. Not measured on a Switch |
+| Known problem | Seven earlier test runs hung the PC's GPU. The cause is not proven. The user's runs of the newer builds did not hang, but they are too few to call it fixed |
 
-This is an early port, not a playable release. The goal is to match the
+The game is playable in Eden on the test PC: the user played the first
+tutorial and a race (user's report, 2026-12-25). What is left is performance
+improvements (the menu, loading screens and the race countdown still slow down
+in places) and a test on real Switch hardware. The goal is to match the
 original game logic 1:1 by recompiling the game's own code, never by guessing
 what the game does.
 
@@ -36,9 +40,9 @@ what the game does.
 ███████████████▒▒▒░░  75%   (15 complete, 3 partial, 2 not started)
 ```
 
-The percentage counts complete milestones. It does not mean that 75% of the
-game is playable: most complete milestones are tools and start-up work, and no
-milestone about playing the game is complete.
+The percentage counts complete milestones. Most of the complete milestones are
+tools and start-up work: the game is playable, and the remaining milestones
+are checks of the other modes, save files, audio and the Switch hardware test.
 
 | Group | Milestones | Complete |
 |-------|------------|----------|
@@ -46,8 +50,9 @@ milestone about playing the game is complete.
 | Boot to the main menu | 7-13 | 7 of 7 |
 | Playing the game | 14-19 | 1 of 6, 3 partial |
 
-The next steps are a playable frame rate in the menu and in gameplay, and the
-cause of the GPU hangs.
+The next steps are performance improvements (menu, loading screens and race
+countdown) and a test on real Switch hardware. The cause of the seven earlier
+GPU hangs is still not proven.
 
 | # | Milestone | State |
 |---|-----------|:-----:|
@@ -64,10 +69,10 @@ cause of the GPU hangs.
 | 11 | Flash UI shapes (cyan frame, loading panel) | ✅ done |
 | 12 | UI font atlas and loading screen text | ✅ done |
 | 13 | Main menu and level select | ✅ done: the menu draws correctly; the first tutorial was chosen from it (user's report) |
-| 14 | First gameplay frame after the loading screen | ✅ done: the user played the first tutorial (little or no graphical problems; 15-25 fps on the real GPU) |
-| 15 | Gameplay: driving, missions, garage | 🟡 partial: the first tutorial plays (user's report); other missions, the garage and free play not checked |
+| 14 | First gameplay frame after the loading screen | ✅ done: the user played the first tutorial (little or no graphical problems) |
+| 15 | Gameplay: driving, missions, garage | 🟡 partial: the first tutorial and a race play (user's report); other missions, the garage and free play not checked |
 | 16 | Save files and settings | 🔲 not started |
-| 17 | Switch input in menus and gameplay | 🟡 partial: menus and the first tutorial (user's report) |
+| 17 | Switch input in menus and gameplay | 🟡 partial: menus, the first tutorial and a race (user's report) |
 | 18 | Audio: XMA music, speech and effects | 🟡 partial: plays, was choppy; not checked since 2026-12-24 |
 | 19 | Real Switch hardware test | 🔲 not started |
 | 20 | Documentation (README, JOURNEY, build guide) | ✅ done |
@@ -87,7 +92,8 @@ Detailed notes and logs live in [JOURNEY.md](JOURNEY.md).
 
 ## Requirements
 
-- Python 3.11 or newer (with `xxhash` and `Pillow`: `python -m pip install xxhash Pillow`)
+- Python 3.14 or newer (the shader step uses its `compression.zstd`), with
+  `xxhash` and `Pillow`: `python -m pip install xxhash Pillow`
 - CMake 3.25 or newer and Ninja
 - Clang 18 or newer (LLVM-MinGW works on Windows; on Windows unpack it under
   `../.toolchain/llvm-mingw/` or put Clang on `PATH`; no Visual Studio is
@@ -150,6 +156,10 @@ sdmc:/switch/cars2-nx/game_root/       your extracted disc (default.xex, assets/
 
 The game data is never packed into the NRO. The NRO reads it from `game_root`.
 The log is written next to the NRO (`rex_stderr.log`, `rex_crash.log`).
+
+For a steady 30 fps on a console at stock clocks, remove the `#` before
+`frame_cap = "30"` in `cars2.toml`. Without it the game runs up to 60 fps. The
+cap was checked in Eden only, not on a console.
 
 ## Legal and credits
 

@@ -4,3 +4,8 @@ log_level = "info"
 log_file_writer = true
 # The XDK scheduler runs its work on fibers (SwitchToFiber sub_8280D460, hooked in hooks.cpp).
 guest_fibers_host = true
+
+# Frame rate cap. "Game" (the default): no cap, up to the screen's 60 fps.
+# "30": a steady 30 fps, for a console at stock clocks. Any other number works too.
+# Remove the "#" of the next line to turn it on.
+# frame_cap = "30"
