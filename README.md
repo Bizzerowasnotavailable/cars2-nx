@@ -20,9 +20,8 @@ from it stays on your computer.
 | Shaders | Works: 1,208 shader containers dumped from the disc's `.tfx` effects, 1,208 compiled, 0 failed; deko3d GLSL + SPIR-V caches built |
 | Switch NRO | Built: `app/out/switch/cars2-nx.nro`, staged in `out/package/` |
 | Game layer (D3D hooks, input, files, audio) | The base's Direct3D hooks and Cars 2's private fast paths are bound to Cars 2's functions. `cars2_emulator_shaders` (auto: on in emulators) keeps shader code to what Eden's translator can build. The audio was not checked after the latest changes. |
-| Eden test, picture seen | Logo movies, opening cutscene, loading screens, title screen with its 3D scene, main menu with its 3D tunnel and skinned cars |
-| Eden test, no picture yet | "C.H.R.O.M.E. Basic Training" loads and its game loop runs at the 60 fps cap, but only with Eden's Null renderer, which draws nothing. No gameplay frame has been seen. |
-| Speed | Not playable yet: the main menu runs at 19-34 fps in Eden at half resolution on the test PC. A GPU timing run puts 23 ms a frame in the memexport draw passes and 16 ms in copies and dispatches; no fix is in the code yet |
+| Eden test, picture seen | Logo movies, opening cutscene, loading screens, title screen with its 3D scene, main menu with its 3D tunnel and skinned cars, and the first tutorial (little or no graphical problems; user's report, 2026-12-25) |
+| Speed | Not playable yet: the main menu runs at 19-34 fps (half resolution) and the first tutorial at 15-25 fps on the test PC's GPU (user's report). A timing run puts 23 ms a frame of the menu in the memexport draw passes and 16 ms in copies and dispatches; no fix is in the code yet |
 | Known problem | Seven test runs hung the PC's GPU, the latest with the current build (run 209, device loss 46 s in, half resolution). The cause is not proven, and both recent builds can hang the GPU. |
 
 This is an early port, not a playable release. The goal is to match the
@@ -31,24 +30,24 @@ what the game does.
 
 ## Progress
 
-**13 of 20 milestones are complete (65%), 4 are partial and 3 are not started.**
+**15 of 20 milestones are complete (75%), 3 are partial and 2 are not started.**
 
 ```text
-█████████████▒▒▒▒░░░  65%   (13 complete, 4 partial, 3 not started)
+███████████████▒▒▒░░  75%   (15 complete, 3 partial, 2 not started)
 ```
 
-The percentage counts complete milestones. It does not mean that 65% of the
+The percentage counts complete milestones. It does not mean that 75% of the
 game is playable: most complete milestones are tools and start-up work, and no
 milestone about playing the game is complete.
 
 | Group | Milestones | Complete |
 |-------|------------|----------|
 | Build, tools and documentation | 1-6, 20 | 7 of 7 |
-| Boot to the main menu | 7-13 | 6 of 7, 1 partial |
-| Playing the game | 14-19 | 0 of 6, 3 partial |
+| Boot to the main menu | 7-13 | 7 of 7 |
+| Playing the game | 14-19 | 1 of 6, 3 partial |
 
-The next steps are a playable frame rate in the menu and the first picture of
-gameplay in Basic Training.
+The next steps are a playable frame rate in the menu and in gameplay, and the
+cause of the GPU hangs.
 
 | # | Milestone | State |
 |---|-----------|:-----:|
@@ -64,11 +63,11 @@ gameplay in Basic Training.
 | 10 | Opening 3D cutscene with subtitles | ✅ done |
 | 11 | Flash UI shapes (cyan frame, loading panel) | ✅ done |
 | 12 | UI font atlas and loading screen text | ✅ done |
-| 13 | Main menu and level select | 🟡 partial: the menu draws correctly; only Basic Training was selected so far |
-| 14 | First gameplay frame after the loading screen | 🟡 partial: the level loads and runs; no picture yet |
-| 15 | Gameplay: driving, missions, garage | 🔲 not started |
+| 13 | Main menu and level select | ✅ done: the menu draws correctly; the first tutorial was chosen from it (user's report) |
+| 14 | First gameplay frame after the loading screen | ✅ done: the user played the first tutorial (little or no graphical problems; 15-25 fps on the real GPU) |
+| 15 | Gameplay: driving, missions, garage | 🟡 partial: the first tutorial plays (user's report); other missions, the garage and free play not checked |
 | 16 | Save files and settings | 🔲 not started |
-| 17 | Switch input in menus and gameplay | 🟡 partial: menus only |
+| 17 | Switch input in menus and gameplay | 🟡 partial: menus and the first tutorial (user's report) |
 | 18 | Audio: XMA music, speech and effects | 🟡 partial: plays, was choppy; not checked since 2026-12-24 |
 | 19 | Real Switch hardware test | 🔲 not started |
 | 20 | Documentation (README, JOURNEY, build guide) | ✅ done |

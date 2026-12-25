@@ -729,6 +729,19 @@ Tools: ReXGlue SDK, the renut ultimate base (deko3d), and Rust disc tooling.
 - Nobody has seen a gameplay frame yet, on the GPU or on the CPU driver.
   Milestone 14 is therefore partial, not done.
 
+### First tutorial played (user's report)
+
+- On 2026-12-25 the user ran the build in Eden's SD card on the real GPU and
+  played the first tutorial: it has little or no graphical problems and runs at
+  15-25 fps. I did not see this run; no screenshot was kept. Its log
+  (`renut_214.log`, 11:28:58-11:32:12) shows 10 s windows of 13-33 fps on the
+  boot and title screens (render thread busy 0.9-6.3 ms a frame), then a 4.25
+  fps window at 1,105 draws a frame, then 13-27 fps with 6-24 ms busy a frame,
+  130-460 draws a frame and 2,088 memexport draws (about 8 a frame) in the
+  last 10 s. The level keeps the menu's memexport load.
+- Milestone 14 (first gameplay picture) is therefore done, and milestone 15
+  (gameplay) is partial.
+
 ### Speed
 
 - CPU side of the menu, measured with the Null renderer: 20-24 fps before the
@@ -815,20 +828,19 @@ Tools: ReXGlue SDK, the renut ultimate base (deko3d), and Rust disc tooling.
 
 ## Open work, in order
 
-1. Bring the main menu to a playable frame rate on the GPU: fix the memexport
-   draw passes (0.5-12.3 ms each) and the copies after them (see "What keeps
-   the GPU busy in the menu"), then measure at half and at full resolution.
-2. Get a picture of the first gameplay frame in Basic Training, then check that
-   the car can be driven.
-3. Prove the cause of the GPU hangs, or show with longer runs that they are
+1. Bring the main menu and gameplay to a playable frame rate on the GPU: fix
+   the memexport draw passes (0.5-12.3 ms each) and the copies after them (see
+   "What keeps the GPU busy in the menu"), then measure at half and at full
+   resolution. The first tutorial runs at 15-25 fps on the user's GPU.
+2. Prove the cause of the GPU hangs, or show with longer runs that they are
    gone.
-4. Check the other menu entries and missions, the garage and free play; fix
+3. Check the other menu entries and missions, the garage and free play; fix
    the rendering gaps seen there.
-5. Check audio (XMA music, speech, effects; it was choppy before the 2026-12-24
+4. Check audio (XMA music, speech, effects; it was choppy before the 2026-12-24
    changes and was not checked since) and save files.
-6. CPU speed: profile-guided and link-time optimisation, the audio threads on
+5. CPU speed: profile-guided and link-time optimisation, the audio threads on
    core 3.
-7. Test on the console.
+6. Test on the console.
 
 ## Test plan
 
