@@ -7,3 +7,7 @@ log_file_writer = false
 msaa_level = 1
 banjo_renut_smaa = true
 switch_guest_stack_mb = 8
+# Cars 2 (2026-12-25, test): reNut's on-screen FPS counter off. It is a Dear ImGui overlay drawn over every frame,
+# made by the port's UI thread every 16 ms. Test whether not drawing it helps the frame rate. A key in cars2.toml
+# (banjo_show_fps = true) turns it back on.
+banjo_show_fps = false

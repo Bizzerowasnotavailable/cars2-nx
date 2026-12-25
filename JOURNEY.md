@@ -941,6 +941,29 @@ areas".
 - The CPU time of the exports on the real GPU is in the `memexport GPU work`
   lines; it was not read out for this note.
 
+### The FPS counter off
+
+- The FPS counter is reNut's Dear ImGui overlay (`FpsOverlayDialog`, key
+  `banjo_show_fps`, default on). The port's UI thread made an ImGui frame
+  every 16 ms and the overlay drew the counter over every frame.
+- Change: `banjo_show_fps = false` in `app/katamari_switch_defaults.toml`,
+  the settings file compiled into the NRO. `banjo_show_fps = true` in
+  `cars2.toml` turns the counter back on.
+- Check on llvmpipe (CPU only, run `f1`, 140 s, to the title and the
+  cutscene): 0 errors, 0 waits, 0 device loss; the screenshot has no counter
+  (earlier screenshots showed "2 FPS" in the top-left corner).
+- The user's real-GPU runs had `frame_cap = "30"` in `cars2.toml`:
+  - `renut_249.log` (the build before, counter on): 50 windows, 13.5-30.0
+    fps, median 29.5.
+  - `renut_251.log` (counter off): 37 windows, 13.7-30.0 fps, median 29.2.
+  - `renut_252.log` (counter off): 85 windows, 13.7-30.0 fps, median 29.3.
+  - `renut_253.log` (counter off, 3 min 12 s): 18 windows, 13.6-28.8 fps,
+    median 24.1.
+  - No "a draw waits" line and no device loss in the three runs.
+- The counter off did not change the frame rate: with the 30 fps cap both
+  builds hold close to 30 fps in most windows, and the render thread is the
+  limit. The user tested the two builds and said the change is good.
+
 ### Hangs: draws that waited for the shader compiler
 
 - Every long stop in the two logs with the render thread busy was a draw that
@@ -1003,6 +1026,9 @@ areas".
   2 asks for immediate presentation. Checked on the Null renderer in the level: 58.6 fps
   without it (`n41`), 29.8 fps with it (`n43`, median 33.4 ms). Not checked on
   a console.
+- The user's real-GPU runs with the cap (`renut_249.log`, `renut_251.log`,
+  `renut_252.log`): median 29.2-29.5 fps, up to 30.0, and 13.5-13.7 fps in
+  the slow windows. Runs 247 and 248, without the cap, went up to 60 fps.
 
 ### GPU hangs on the test PC
 
@@ -1061,20 +1087,25 @@ This is not one of the GPU hangs above.
 
 | Build | Where | SHA-1 | Tested on |
 |---|---|---|---|
-| Newest: also the base shaders in the NRO and the single export read | `app/out/switch/cars2-nx.nro` and Eden's `switch/cars2-dev/`, 85,516,580 bytes | `18b5978bd20fff7878cad16ce49474cc9d1bea78` | Null, 70 s, empty shader cache (`n50`): no crash, 15 waits. Title scene on llvmpipe (`s45`). The user's real-GPU runs (`renut_247.log`, `renut_248.log`): no shader wait, no device loss |
+| Newest: the FPS counter off | `app/out/switch/cars2-nx.nro` and Eden's `switch/cars2-dev/cars2-nx.nro` (the build before, counter on, is `cars2-dev/cars2-nx-fps-on.nro`), 85,516,580 bytes | `c30d75ed6fedd34e0c988f8b33d0db57943e2b6d` | llvmpipe, 140 s, to the title and the cutscene (`f1`, `renut_250.log`): no counter in the screenshot, 0 errors. The user's real-GPU runs (`renut_251.log`, `renut_252.log`, `renut_253.log`, `frame_cap = "30"`): 30 fps in most windows, no shader wait, no device loss |
+| Before it: also the base shaders in the NRO and the single export read | Eden's `switch/cars2-dev/cars2-nx-fps-on.nro`, 85,516,580 bytes | `18b5978bd20fff7878cad16ce49474cc9d1bea78` | Null, 70 s, empty shader cache (`n50`): no crash, 15 waits. Title scene on llvmpipe (`s45`). The user's real-GPU runs (`renut_247.log`, `renut_248.log`, `renut_249.log`): no shader wait, no device loss |
 | Before it: copy changes and `expflat` | Eden's `switch/cars2-test/`, 83,366,180 bytes | `0c5789e47f8af50e853dbe4d6cc3e492fe20b2f6` | the user's real-GPU runs: first tutorial, menu, race |
 | Old: loading screen fix, wheel fix, simplified hooks | `out/package/` and Eden's `switch/cars2-nx/`, 83,759,396 bytes | `0431000c9609eec295c483fea2f1b6649c81cdb1` | same source as the build of runs 202 and 209 (209 hung the GPU) |
 
-- All three read `cars2.toml` and the shader cache in `switch/cars2-nx/`. That
-  `cars2.toml` is the clean one (`657c3eb1...`); it has no `frame_cap` line
-  yet. `game_root` in `cars2-dev` and `cars2-test` is a link (junction) to the
-  one real copy: remove the link first when you delete such a folder.
-- The newest build (`18b5978b...`) comes from the source of the current
-  commit on `main` (2026-12-25): `render/draw.cpp`, `backend/video.h`,
-  `banjo_renut_deko3d.cpp`, `banjo_renut_gpu.cmake`,
-  `dist/switch/cars2-nx/cars2.toml`, `tools/deko3d_glsl_opt.py`,
-  `tools/switch_shaders.py`, `tools/cars2_base_dksh.py` and
-  `tools/expflat_check.py`.
+- All the builds read `cars2.toml` and the shader cache in `switch/cars2-nx/`.
+  The user's `cars2.toml` (`eebbfc17...`) has `frame_cap = "30"` since run
+  249; runs 247 and 248 had no cap. `game_root` in `cars2-dev` and
+  `cars2-test` is a link (junction) to the one real copy: remove the link
+  first when you delete such a folder.
+- The newest build (`c30d75ed...`) comes from the source of the current
+  commit on `main` (2026-12-25): the source of `18b5978b...` plus
+  `app/katamari_switch_defaults.toml` with `banjo_show_fps = false`. It was
+  built before the commit, so its log line says `6dbd283d01+changes`. The
+  source of `18b5978b...` is the commit before it (`6dbd283d`):
+  `render/draw.cpp`, `backend/video.h`, `banjo_renut_deko3d.cpp`,
+  `banjo_renut_gpu.cmake`, `dist/switch/cars2-nx/cars2.toml`,
+  `tools/deko3d_glsl_opt.py`, `tools/switch_shaders.py`,
+  `tools/cars2_base_dksh.py` and `tools/expflat_check.py`.
 - After an update run `python tools/cars2_build.py shaders` before the build:
   the `expflat` text and the base shaders are made there (the base shaders
   take about 7 minutes the first time and need Python 3.14).
@@ -1102,7 +1133,9 @@ real-GPU speeds: they show commands, counts, and that the picture did not
 change.
 
 1. Find where the newest build still slows down, from the user's logs
-   (`renut_247.log`, `renut_248.log`): the `memexport GPU work` lines (CPU
+   (`renut_247.log`, `renut_248.log`; with `frame_cap = "30"`: `renut_249.log`,
+   `renut_251.log`, `renut_252.log`, `renut_253.log`; with the cap on, a gain
+   above 30 fps cannot show in the logs): the `memexport GPU work` lines (CPU
    time of the exports), the render-thread time a frame, and a CPU profile
    (`banjo_cpu_profiler = true`). The user tests the GPU builds; each change
    has a key in `cars2.toml` to switch it off (`cars2_base_shaders`,
