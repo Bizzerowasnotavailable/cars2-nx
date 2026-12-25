@@ -804,10 +804,11 @@ Tools: ReXGlue SDK, the renut ultimate base (deko3d), and Rust disc tooling.
   calls the game's functions directly and goes past the hooks
   (`python tools/hook_bypass_check.py` finds such calls). Run
   `python tools/cars2_build.py codegen` again after an update.
-- NRO built: `out/package/cars2-nx.nro`, 83,759,396 bytes, SHA-1
-  `0c61a50b5b2c3ec1e81f51e69e188ff6c85403bd`, the build of runs 202 and 209. It
-  is not in Eden's SD folder: that still has the 2026-12-24 build
-  (`b4802be2...`). Both builds can hang the GPU (runs 160-175 and run 209).
+- NRO in `out/package/cars2-nx.nro` and in Eden's SD folder: the 2026-12-24
+  build, 83,759,396 bytes, SHA-1 `b4802be2d118404fb961bb81e739a49fd98f7998`
+  (placed there on 2026-12-25 at the user's request; the newer build of runs
+  202 and 209, `0c61a50b...`, was deleted). Both builds can hang the GPU (runs
+  160-175 and run 209).
 - The audio, save files and a console were not tested.
 
 ## Open work, in order
