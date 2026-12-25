@@ -190,7 +190,19 @@ static thread_local bool t_guest_wait_hook_ok = false;
 // codegen option spin_hint_yield (off by default; rex/ppc/context.h). The base's yield: on the Switch MaybeYield, whose
 // backoff (switch_yield_backoff) turns a long run of them into short sleeps, so a spinning thread gives its core to the
 // one it waits for.
-extern "C" void rex_spin_hint(void) { rex::thread::MaybeYield(); }
+// cars2-nx (2026-12-25): on the Switch one hint in 100 yields, the others are the CPU's own hint. A hint is 16 cycles on
+// the 360, and Cars 2's spin lock (0x822F59B0) puts 100 between two looks at the lock. With a yield for each, the backoff
+// took one such half microsecond for a polling loop and slept 100 us at each hint after the 16th: 8 ms.
+extern "C" void rex_spin_hint(void) {
+#if defined(__SWITCH__)
+  thread_local uint32_t hints = 0;
+  if (++hints % 100 != 0) {
+    __asm__ __volatile__("yield");
+    return;
+  }
+#endif
+  rex::thread::MaybeYield();
+}
 
 // Port 424 (2026-11-30; Theft4-NX's guest thread start hook, its U20 commit 0216cef0): the app sees each XThread once,
 // on that thread, before its guest code runs (XThread::Execute): entry and context are the start address and parameter

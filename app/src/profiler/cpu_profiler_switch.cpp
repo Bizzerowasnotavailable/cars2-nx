@@ -526,7 +526,8 @@ namespace
                 const bool frameThread = thread.handle == g_frameThread.load(std::memory_order_relaxed) &&
                     g_slowThresholdTicks.load(std::memory_order_relaxed) != 0;
                 const uint64_t ticks = ThreadTicks(thread.handle);
-                const bool ran = ticks != thread.sampleTicks;
+                // Eden answers 0 for every thread but the caller: there only its pc tells whether a thread waits (below).
+                const bool ran = ticks == 0 || ticks != thread.sampleTicks;
                 if (!ran)
                 {
                     thread.idleSamples++;
@@ -566,8 +567,15 @@ namespace
 
                     if (ran)
                     {
-                        AddSample(slot, context.pc.x);
-                        thread.samples++;
+                        if (ticks == 0 && inSystemCall)
+                        {
+                            thread.idleSamples++;
+                        }
+                        else
+                        {
+                            AddSample(slot, context.pc.x);
+                            thread.samples++;
+                        }
                         if (inSystemCall)
                         {
                             AddWaitSample(slot, callers);
