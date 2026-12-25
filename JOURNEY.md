@@ -687,26 +687,145 @@ Tools: ReXGlue SDK, the renut ultimate base (deko3d), and Rust disc tooling.
   the clean `cars2.toml`.
 - The shader package was rebuilt with the `pass_expfmt` change (5,164
   shaders, 98 MB -> 6,211 KB GLSL).
-- Runs 160-165: no device loss, no errors; 64 `[flash] frame ... resolve
-  destination 4D5E3DB4 (640x360 fmt 26) dropped for a fetch of other data`
-  warnings at the menu remain. The audio was not checked in these runs.
+- Runs 160, 161 and 163-165: no device loss; run 162 lost the GPU (see above).
+  64 `[flash] frame ... resolve destination 4D5E3DB4 (640x360 fmt 26) dropped
+  for a fetch of other data` warnings at the menu remain. The audio was not
+  checked in these runs. (Corrected 2026-12-25: this line said that none of
+  the runs 160-165 lost the GPU. This build can hang the GPU; see 2026-12-25.)
+
+## 2026-12-25
+
+### The loading screen and the menu cars are correct
+
+- Loading screen between the opening cutscene and the main menu ("C.H.R.O.M.E.
+  Training Facility"): it was missing parts of its Flash shapes. The game's
+  Flash renderer (`0x827AE0B8`) draws them with
+  `D3DDevice_DrawIndexedVerticesUP` at `0x827E1158`, which was not hooked, so
+  the draws never reached the renderer. With the hook the screen is complete:
+  frame, world map, Professor Z, gear and tip text (run 173 on the GPU; again
+  on a CPU-only Vulkan driver, run 190).
+- Main menu: the wheels of the purple car (Holley Shiftwell) showed on top of
+  the body. The car's draws used wrong shader constants in the depth prepass.
+  The game fills its constants in the GPU ring through `0x827DFF00`; the hook
+  copied them out at a later D3D call, when a newer packet could already have
+  overwritten them. The hook now returns the address of the device's own
+  constant registers, so the game writes them there and nothing is copied. The
+  game's call that clears the device's "changed" marks before the draw
+  (`0x8235AB78`) is hooked and does nothing. The renderer's own check
+  (`banjo_renut_snapshot_deltas_verify`, Null renderer) finds 0 of 1.07 million
+  draws with old constants; without the second hook it finds 153,613 of
+  486,351. The wheels are behind the body in runs 171, 173, 195 and 202.
+- The `[flash] ... dropped for a fetch of other data` warnings do not appear
+  any more in runs 184-195.
+
+### Basic Training loads and its game loop runs (no picture yet)
+
+- Run 186 (240 s, Eden's Null renderer: the game and the renderer's CPU work
+  run, nothing is drawn): the game leaves the "C.H.R.O.M.E. Basic Training"
+  loading screen, loads `tutorial.tszip` and the tutorial's sound banks and
+  runs to the end of the test. The first 10 s run at 16 fps, because shaders
+  are compiled at their first use; after that it holds the 60 fps cap with
+  about 275-295 draws a frame.
+- Nobody has seen a gameplay frame yet, on the GPU or on the CPU driver.
+  Milestone 14 is therefore partial, not done.
+
+### Speed
+
+- CPU side of the menu, measured with the Null renderer: 20-24 fps before the
+  two changes below (runs 176, 177), 31-42 fps after them (runs 185, 187,
+  192). This is not what a player gets; it only shows that the CPU limits less
+  than before. The changes:
+  - `rex_spin_hint`: the Xenon's spin-wait hint (`db16cyc`) yielded the core
+    each time, and the yield's backoff turned a short wait for a lock into 8 ms
+    of sleep or more. On the Switch one hint in 100 yields now, the others are
+    a short pause.
+  - The texture bind hook (`0x8232DFA8`) returns at once when the slot already
+    has that texture and sampler, as the game's own function does.
+- Real GPU (the test PC's AMD card, Eden at half resolution, 640x360): the menu
+  ran at 28 fps, then 19 fps in run 195, and at 31 fps, then 26 fps in run 202,
+  with the GPU 86-95 % busy. The earlier builds ran at 17-23 fps at full
+  resolution (runs 165-171). So the menu is limited by the GPU, also at half
+  resolution, and is **not at a playable frame rate yet**.
+- One captured menu frame has 1,360 draws, 46 resolves, 21 clears and 1.56
+  million indices; its largest targets are 1280x720 and one 1024x2048 shadow
+  map. That is little work for this card; where the time goes is below.
+- `cpu_profiler_switch.cpp`: the CPU profiler now takes samples under Eden,
+  which reports 0 CPU ticks for every thread but the caller.
+
+### What keeps the GPU busy in the menu
+
+- Run 205 (the build of run 202, half resolution 640x360, guarded, 75 s, no
+  hang): the menu ran at 33.6, 31.7 and 31.4 frames/s in the 5 s windows from
+  50 to 65 s, then at 20.4 and 19.0 frames/s. The GPU work was 19-43 ms a
+  frame.
+- A temporary Vulkan layer (not in the repo) timed every render pass and copy
+  on the GPU with timestamps. In the menu, 60.5-70.5 s:
+  - `PASS 640x360 f51+D32S8` (RGBA8 colour and D32S8 depth) is the largest
+    cost: 43.7 passes and 159.9 draws a frame, 23.0 ms a frame. In the
+    captured frame (50.1 ms), 12 of its 45 such passes hold one memexport draw
+    each (skinning): 0.5-12.3 ms each, 26.2 ms in all.
+  - `between` (copies, dispatches and barriers outside a pass) is second:
+    16.3 ms a frame, 90 buffer copies (55 MB), 13.5 dispatches. After 11 of
+    the 12 single-draw export passes there are 2 buffer copies of 4,096 KB
+    together: 0.95-2.1 ms each pair, 13.7 ms in the frame.
+  - The scene's own pass `PASS 640x360 rgba16f+D32S8` draws 820 draws a frame
+    in 1.23 ms. Every other pass costs less than 0.6 ms a frame.
+- Not proven yet: why one memexport pass costs up to 12 ms (the "export-only"
+  shader test and the rasterizer-off path may not be taken for Cars 2's
+  shaders), and which buffers the two 4,096 KB copies move. No fix is in the
+  code yet.
+
+### GPU hangs on the test PC
+
+- Seven test runs hung the PC's GPU (Windows `LiveKernelEvent` 141, a GPU
+  engine timeout; `Device loss occurred!` in Eden's log): runs 93, 113, 155,
+  162, 170, 175 and 209. Run 170 used the 2026-12-24 code with a frame
+  capture, run 175 a diagnostic build made between two of the changes above.
+- Run 209 (the build of run 202, half resolution, guarded, with the timing
+  layer): Eden logged `Device loss occurred!` 46.4 s after start and Windows
+  logged `LiveKernelEvent` 141 at 11:10:32. The test script saw the device
+  loss at 46.9 s and ended Eden. The game's log covers 38 s (11:09:46-11:10:24);
+  it ends with an EDRAM resolve warning and two image heap chunks.
+- The cause is not proven. The earlier suspicion (meshes torn over the whole
+  screen by the overwritten constants) does not explain run 209: that build
+  has the constant fix and the renderer's self-check finds no stale constants
+  in it.
+- Runs 195, 202 and 205 (75 s each) did not hang, but run 209 did. Short runs
+  do not prove that the problem is gone. Test runs on the real GPU are
+  therefore short and end by themselves when the GPU stays fully loaded for a
+  second or when Eden reports the device loss.
+
+### Build state at this stop
+
+- Committed: `hooks/draw.cpp`, `xthread.cpp`, `cpu_profiler_switch.cpp`,
+  `JOURNEY.md`, `README.md`.
+- The new hooks at `0x827E1158` and `0x8235AB78` need the post-codegen pass
+  `tools/direct_calls.py` to see them: generated code from before this day
+  calls the game's functions directly and goes past the hooks
+  (`python tools/hook_bypass_check.py` finds such calls). Run
+  `python tools/cars2_build.py codegen` again after an update.
+- NRO built: `out/package/cars2-nx.nro`, 83,759,396 bytes, SHA-1
+  `0c61a50b5b2c3ec1e81f51e69e188ff6c85403bd`, the build of runs 202 and 209. It
+  is not in Eden's SD folder: that still has the 2026-12-24 build
+  (`b4802be2...`). Both builds can hang the GPU (runs 160-175 and run 209).
+- The audio, save files and a console were not tested.
 
 ## Open work, in order
 
-1. Reach the first gameplay frame after the "C.H.R.O.M.E. Basic Training"
-   loading screen and get the level to load and render.
-2. Frontend speed and audio: the title and menu run at 14-24 fps (run 165,
-   the full draw path: 17-23 fps on the menu); the XMA audio was choppy
-   before the 2026-12-24 changes and was not checked in runs 160-165. The 64
-   Flash resolve drop warnings at the menu remain. The loading screen draws
-   its text on black in run 161 (its 3D background showed with the depth test
-   off in run 139).
-3. Check level select and gameplay: driving, missions, garage.
-4. Fix any remaining rendering gaps (textures, shaders) seen in menus and
-   gameplay.
-5. Check audio (XMA music, speech, effects) and save files.
-6. Test on the console.
-7. Repository made public (2026-12-19).
+1. Bring the main menu to a playable frame rate on the GPU: fix the memexport
+   draw passes (0.5-12.3 ms each) and the copies after them (see "What keeps
+   the GPU busy in the menu"), then measure at half and at full resolution.
+2. Get a picture of the first gameplay frame in Basic Training, then check that
+   the car can be driven.
+3. Prove the cause of the GPU hangs, or show with longer runs that they are
+   gone.
+4. Check the other menu entries and missions, the garage and free play; fix
+   the rendering gaps seen there.
+5. Check audio (XMA music, speech, effects; it was choppy before the 2026-12-24
+   changes and was not checked since) and save files.
+6. CPU speed: profile-guided and link-time optimisation, the audio threads on
+   core 3.
+7. Test on the console.
 
 ## Test plan
 

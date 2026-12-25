@@ -10,7 +10,7 @@ disk speed for the build.
 You must supply your own legally obtained Xbox 360 disc image. Everything made
 from it stays on your computer.
 
-## Status (2026-12-24)
+## Status (2026-12-25)
 
 | Part | State |
 | --- | --- |
@@ -19,8 +19,11 @@ from it stays on your computer.
 | ReXGlue code generation | Works: 355 files from the base SDK generator, image dump, all post-codegen passes run |
 | Shaders | Works: 1,208 shader containers dumped from the disc's `.tfx` effects, 1,208 compiled, 0 failed; deko3d GLSL + SPIR-V caches built |
 | Switch NRO | Built: `app/out/switch/cars2-nx.nro`, staged in `out/package/` |
-| Game layer (D3D hooks, input, files, audio) | The base's Direct3D hooks and Cars 2's private fast paths are bound to Cars 2's functions. The mesh record and vertex bind hooks give the draws the game's real vertex buffer sizes and strides; `cars2_emulator_shaders` (auto: on in emulators) keeps shader code to what Eden's translator can build. The game boots, plays the intro movies and the opening cutscene, draws the title screen with its 3D scene (tunnel and globe, about 23 fps), the main menu "C.H.R.O.M.E. Missions" with its 3D tunnel and skinned cars (Francesco Bernoulli, Mater; 14-23 fps), the menu selection and the "C.H.R.O.M.E. Basic Training" loading screen. Gameplay is not reached yet; the audio was not checked after these changes. |
-| Eden test | Runs: logo movies, cutscene, title screen with 3D scene (~23 fps), main menu and menu selection (~14-23 fps), training loading screen. No device loss with the emulator shader mode on. 64 Flash resolve drop warnings at the menu remain; no gameplay yet. |
+| Game layer (D3D hooks, input, files, audio) | The base's Direct3D hooks and Cars 2's private fast paths are bound to Cars 2's functions. `cars2_emulator_shaders` (auto: on in emulators) keeps shader code to what Eden's translator can build. The audio was not checked after the latest changes. |
+| Eden test, picture seen | Logo movies, opening cutscene, loading screens, title screen with its 3D scene, main menu with its 3D tunnel and skinned cars |
+| Eden test, no picture yet | "C.H.R.O.M.E. Basic Training" loads and its game loop runs at the 60 fps cap, but only with Eden's Null renderer, which draws nothing. No gameplay frame has been seen. |
+| Speed | Not playable yet: the main menu runs at 19-34 fps in Eden at half resolution on the test PC. A GPU timing run puts 23 ms a frame in the memexport draw passes and 16 ms in copies and dispatches; no fix is in the code yet |
+| Known problem | Seven test runs hung the PC's GPU, the latest with the current build (run 209, device loss 46 s in, half resolution). The cause is not proven, and both recent builds can hang the GPU. |
 
 This is an early port, not a playable release. The goal is to match the
 original game logic 1:1 by recompiling the game's own code, never by guessing
@@ -28,15 +31,24 @@ what the game does.
 
 ## Progress
 
-**13 of 20 milestones complete (65%).** The port boots, plays the intro and
-renders the title screen with its 3D scene (about 23 fps), the main menu with
-its 3D tunnel and skinned cars (14-23 fps), the menu selection and the
-training loading screen. The next milestone is the first gameplay frame after
-the loading screen.
+**13 of 20 milestones are complete (65%), 4 are partial and 3 are not started.**
 
 ```text
-█████████████░░░░░░░  65%   (13 of 20 milestones)
+█████████████▒▒▒▒░░░  65%   (13 complete, 4 partial, 3 not started)
 ```
+
+The percentage counts complete milestones. It does not mean that 65% of the
+game is playable: most complete milestones are tools and start-up work, and no
+milestone about playing the game is complete.
+
+| Group | Milestones | Complete |
+|-------|------------|----------|
+| Build, tools and documentation | 1-6, 20 | 7 of 7 |
+| Boot to the main menu | 7-13 | 6 of 7, 1 partial |
+| Playing the game | 14-19 | 0 of 6, 3 partial |
+
+The next steps are a playable frame rate in the menu and the first picture of
+gameplay in Basic Training.
 
 | # | Milestone | State |
 |---|-----------|:-----:|
@@ -52,12 +64,12 @@ the loading screen.
 | 10 | Opening 3D cutscene with subtitles | ✅ done |
 | 11 | Flash UI shapes (cyan frame, loading panel) | ✅ done |
 | 12 | UI font atlas and loading screen text | ✅ done |
-| 13 | Main menu and level select | 🟡 partial |
-| 14 | First gameplay frame after the loading screen | 🔲 not started |
+| 13 | Main menu and level select | 🟡 partial: the menu draws correctly; only Basic Training was selected so far |
+| 14 | First gameplay frame after the loading screen | 🟡 partial: the level loads and runs; no picture yet |
 | 15 | Gameplay: driving, missions, garage | 🔲 not started |
 | 16 | Save files and settings | 🔲 not started |
-| 17 | Switch input in menus and gameplay | 🟡 partial |
-| 18 | Audio: XMA music, speech and effects | 🟡 partial |
+| 17 | Switch input in menus and gameplay | 🟡 partial: menus only |
+| 18 | Audio: XMA music, speech and effects | 🟡 partial: plays, was choppy; not checked since 2026-12-24 |
 | 19 | Real Switch hardware test | 🔲 not started |
 | 20 | Documentation (README, JOURNEY, build guide) | ✅ done |
 
