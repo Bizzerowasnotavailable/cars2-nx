@@ -795,12 +795,20 @@ Tools: ReXGlue SDK, the renut ultimate base (deko3d), and Rust disc tooling.
     0. Whether Eden's deko3d layer honours the rasterizer-off commands was
     not measured. The pass cost is the vertex work and the exports, and
     pixels too if it does not.
-  - With the diagnostic `sasrt_gpu_diag_export_dupes` on, a Null run with the
-    script to Basic Training logs, from the menu on, 1,986-7,165 memexport
-    draws per 10 s (2.6M-10.5M vertices per 10 s, all point lists, primitive
-    1, about 1,500 vertices a draw) at 18-47 fps; 99.6-100 % of the draws
-    repeat an earlier draw of the same frame with the same inputs but into
-    another window. The diagnostic does not compare the vertex data.
+  - Skinning (memexport) draws are all point lists (primitive 1, about 1,500
+    vertices a draw). With the diagnostic `sasrt_gpu_diag_export_dupes` on
+    and tagged with the renderer's frame number (`TextureFrameLocked`; this
+    port never advances the diagnostic's own `g_sasrt_game_frames`, so it
+    counted repeats across frames before), a Null run (menu at 19-49 fps,
+    Basic Training at the 60 fps cap) logs 2,310-6,650 memexport draws per
+    10 s in the menu and 4,635-10,038 per 10 s in Basic Training (8-17 a
+    frame), with **0 repeats within a frame**: every export draw of a frame
+    has its own inputs (vertex shader, draw call, stream sizes, float, bool
+    and loop constants, vertex fetch constants; the vertex data is not
+    compared). With the old frame tag the same diagnostic counted 99.6-100 %
+    repeats: those are the same draws again in later frames (the menu
+    re-skins the same meshes each frame with the same inputs, into new
+    windows), not repeats inside one frame.
   - The two copies after each export pass do not come from the renderer's
     own copy calls: a temporary diagnostic at every `copyBufferRegion` site
     in `render/draw.cpp` logged none of 256 KB or more in a llvmpipe
@@ -809,9 +817,12 @@ Tools: ReXGlue SDK, the renut ultimate base (deko3d), and Rust disc tooling.
     4,194,304-byte buffer whose sizes sum to 4 MiB (2,560,000 + 1,634,304;
     2,756,608 + 1,437,696). Eden's deko3d emulation issues them; the
     operation behind them is not known.
-- Not proven yet: why one memexport pass costs up to 12 ms, what Eden's four
-  megabyte copy pair is, and whether the repeated export draws can be copied
-  instead of run again. No fix is in the code yet.
+- Not proven yet: why one memexport pass costs up to 12 ms and what Eden's
+  four megabyte copy pair is. The plan to copy the result of a repeated
+  skinning draw instead of running the draw again has no target: no skinning
+  draw repeats within a frame (see above). Reusing a result from an earlier
+  frame would also need a check of the vertex data, which the export
+  signature does not make. No fix is in the code yet.
 
 ### GPU hangs on the test PC
 
@@ -851,17 +862,22 @@ Tools: ReXGlue SDK, the renut ultimate base (deko3d), and Rust disc tooling.
   simplified hooks.
 - `app/out/switch` (ELF, map, NRO) was rebuilt from `57c16ae5` after the
   CPU-only tests: same code, SHA-1 `cb5e900bfc42527261223b722e50a12a8ed16d1f`;
-  its NRO differs from the package one in 50 bytes (the build stamp). The 2026-12-24 build (`b4802be2...`) has no loading screen
+  its NRO differs from the package one in 50 bytes (the build stamp). It was
+  rebuilt again with this stop's change (the export repeat diagnostic takes
+  the renderer's frame number), build stamp `6eda022290+c`, 83,759,396 bytes,
+  SHA-1 `7aed0c8b368714e49854e93ca465e8a22992fed0`; checked on the Null
+  renderer (menu at 17-50 fps, 2,334-2,718 memexport draws per 10 s, 0
+  repeats within a frame). The 2026-12-24 build (`b4802be2...`) has no loading screen
   fix. Both can hang the GPU (runs 160-175 and run 209).
 - The audio, save files and a console were not tested.
 
 ## Open work, in order
 
 1. Bring the main menu and gameplay to a playable frame rate on the GPU: cut
-   the memexport draw passes (0.5-12.3 ms each; nearly all repeat an earlier
-   draw of the frame), the copies after them and the four megabyte copy pair
-   (see "What keeps the GPU busy in the menu"), then measure at half and at
-   full resolution. The first tutorial runs at 15-25 fps on the user's GPU.
+   the memexport draw passes (0.5-12.3 ms each) and the copies after them,
+   including Eden's four megabyte copy pair (see "What keeps the GPU busy in
+   the menu"), then measure at half and at full resolution. The first
+   tutorial runs at 15-25 fps on the user's GPU.
 2. Prove the cause of the GPU hangs, or show with longer runs that they are
    gone.
 3. Check the other menu entries and missions, the garage and free play; fix

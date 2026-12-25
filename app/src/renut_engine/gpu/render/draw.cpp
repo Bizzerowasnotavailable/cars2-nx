@@ -20996,13 +20996,14 @@ uint64_t SasrtExportSignature(const GuestDevice &device, const DrawCall &call, c
   return h;
 }
 
-// sasrt-nx's game-frame count lives in its src/sasrt_capture.cpp (bumped at each Swap). Here it only tags the export
-// repeat diagnostic (sasrt_gpu_diag_export_dupes, off by default) and is never bumped: with it on, repeats are counted
-// across frames, not within one.
+// sasrt-nx's game-frame count lives in its src/sasrt_capture.cpp (bumped at each Swap), which this port has not: the
+// export repeat diagnostic (sasrt_gpu_diag_export_dupes, off by default) takes the renderer's frame number
+// (TextureFrameLocked, advanced at each Present) instead, so it counts repeats within one frame. (g_sasrt_game_frames
+// is never bumped here and stays for the items that only log it.)
 std::atomic<uint64_t> g_sasrt_game_frames{0};
 SasrtExportRepeat g_sasrt_export_moved[512];  // sasrt-nx (2026-11-08): signatures without the windows' addresses
 void SasrtNoteExport(uint64_t sig, uint64_t moved_sig, const MemExportStream *exports, u32 export_count) {
-  const uint64_t frame = g_sasrt_game_frames.load(std::memory_order_relaxed);
+  const uint64_t frame = TextureFrameLocked();
   ++g_sasrt_export_counts[0];
   {
     SasrtExportRepeat &m = g_sasrt_export_moved[moved_sig % 512];
