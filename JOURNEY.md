@@ -783,10 +783,35 @@ Tools: ReXGlue SDK, the renut ultimate base (deko3d), and Rust disc tooling.
     together: 0.95-2.1 ms each pair, 13.7 ms in the frame.
   - The scene's own pass `PASS 640x360 rgba16f+D32S8` draws 820 draws a frame
     in 1.23 ms. Every other pass costs less than 0.6 ms a frame.
-- Not proven yet: why one memexport pass costs up to 12 ms (the "export-only"
-  shader test and the rasterizer-off path may not be taken for Cars 2's
-  shaders), and which buffers the two 4,096 KB copies move. No fix is in the
-  code yet.
+- CPU-only tests on 2026-12-25 (Eden's Null renderer and llvmpipe, no real
+  GPU; the runner kept the NRO in a separate SD folder, `switch/cars2-test`,
+  and swapped `cars2.toml` for the length of the run, because the game reads
+  its settings and writes its logs under `switch/cars2-nx` wherever its NRO
+  is):
+  - The renderer records the export draws with the rasterizer off already:
+    in a llvmpipe title-screen run the sasrt GPU round count of
+    `sasrt_gpu_export_raster_discard` (132 per 10 s) equals
+    `sasrt_gpu_export_no_point_gs`, and `sasrt_gpu_skip_inert_draws` alone is
+    0. Whether Eden's deko3d layer honours the rasterizer-off commands was
+    not measured. The pass cost is the vertex work and the exports, and
+    pixels too if it does not.
+  - With the diagnostic `sasrt_gpu_diag_export_dupes` on, a Null run with the
+    script to Basic Training logs, from the menu on, 1,986-7,165 memexport
+    draws per 10 s (2.6M-10.5M vertices per 10 s, all point lists, primitive
+    1, about 1,500 vertices a draw) at 18-47 fps; 99.6-100 % of the draws
+    repeat an earlier draw of the same frame with the same inputs but into
+    another window. The diagnostic does not compare the vertex data.
+  - The two copies after each export pass do not come from the renderer's
+    own copy calls: a temporary diagnostic at every `copyBufferRegion` site
+    in `render/draw.cpp` logged none of 256 KB or more in a llvmpipe
+    title-screen run in which the timing layer saw the 4,096 KB pairs. The
+    layer shows each pair as two copies from a 4,259,840-byte buffer into a
+    4,194,304-byte buffer whose sizes sum to 4 MiB (2,560,000 + 1,634,304;
+    2,756,608 + 1,437,696). Eden's deko3d emulation issues them; the
+    operation behind them is not known.
+- Not proven yet: why one memexport pass costs up to 12 ms, what Eden's four
+  megabyte copy pair is, and whether the repeated export draws can be copied
+  instead of run again. No fix is in the code yet.
 
 ### GPU hangs on the test PC
 
@@ -818,20 +843,25 @@ Tools: ReXGlue SDK, the renut ultimate base (deko3d), and Rust disc tooling.
   (`python tools/hook_bypass_check.py` finds such calls). Run
   `python tools/cars2_build.py codegen` again after an update.
 - NRO in `out/package/cars2-nx.nro` and in Eden's SD folder: rebuilt on
-  2026-12-25 from commit `a49d385d`, 83,759,396 bytes, SHA-1
+  2026-12-25 from commit `2f8ed8ad` (the code of `a49d385d`; only docs
+  changed after it), 83,759,396 bytes, SHA-1
   `0431000c9609eec295c483fea2f1b6649c81cdb1`. It is the same source as the
   deleted build of runs 202 and 209 (`0c61a50b...`; the binary differs only by
   its build stamp) and has the loading screen fix, the wheel fix and the
-  simplified hooks. The 2026-12-24 build (`b4802be2...`) has no loading screen
+  simplified hooks.
+- `app/out/switch` (ELF, map, NRO) was rebuilt from `57c16ae5` after the
+  CPU-only tests: same code, SHA-1 `cb5e900bfc42527261223b722e50a12a8ed16d1f`;
+  its NRO differs from the package one in 50 bytes (the build stamp). The 2026-12-24 build (`b4802be2...`) has no loading screen
   fix. Both can hang the GPU (runs 160-175 and run 209).
 - The audio, save files and a console were not tested.
 
 ## Open work, in order
 
-1. Bring the main menu and gameplay to a playable frame rate on the GPU: fix
-   the memexport draw passes (0.5-12.3 ms each) and the copies after them (see
-   "What keeps the GPU busy in the menu"), then measure at half and at full
-   resolution. The first tutorial runs at 15-25 fps on the user's GPU.
+1. Bring the main menu and gameplay to a playable frame rate on the GPU: cut
+   the memexport draw passes (0.5-12.3 ms each; nearly all repeat an earlier
+   draw of the frame), the copies after them and the four megabyte copy pair
+   (see "What keeps the GPU busy in the menu"), then measure at half and at
+   full resolution. The first tutorial runs at 15-25 fps on the user's GPU.
 2. Prove the cause of the GPU hangs, or show with longer runs that they are
    gone.
 3. Check the other menu entries and missions, the garage and free play; fix
