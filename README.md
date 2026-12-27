@@ -5,72 +5,62 @@
 # Cars 2 — Nintendo Switch static recompilation
 
 Cars 2 (Xbox 360, title `425607FE`) rebuilt for the Nintendo Switch as native
-AArch64 code. The game's own PowerPC is not rewritten by hand: ReXGlue
-translates `default.xex` into C++ before the build, and that C++ runs on the
-renut ultimate base's deko3d renderer. A Rust tool reads the user's disc at
-disk speed for the build.
+AArch64 code. ReXGlue translates `default.xex` into C++ before the build, and
+that C++ runs on the renut ultimate base's deko3d renderer. A Rust tool reads
+your disc at disk speed.
 
 **This repository contains no game files and no code generated from a game.**
-You must supply your own legally obtained Xbox 360 disc image. Everything made
-from it stays on your computer.
+Supply your own legally obtained Xbox 360 disc image. Everything made from it
+stays on your computer.
 
 ## Status (2026-12-27)
 
-| Part | State |
+**Complete.** The game is fully playable on a real Nintendo Switch at stock
+clocks, without overclocking (user test, 2026-12-27). The only work left is
+further maintenance and performance optimization.
+
+| | |
 | --- | --- |
-| Disc reader / verifier (`tools/rust/cars2ctl`) | Works: XGD2 partition, 1,983 files, 3.07 GB, title ID, entry point and SHA-256 |
-| Host tools (`python tools/cars2_build.py host`) | Works: base SDK generator, SPIRV-Cross, uam, glslangValidator, XenosRecomp, DXC binaries |
-| ReXGlue code generation | Works: 355 files from the base SDK generator, image dump, all post-codegen passes run |
-| Shaders | Works: 1,208 shader containers dumped from the disc's `.tfx` effects, 1,208 compiled, 0 failed; deko3d GLSL + SPIR-V caches built |
-| Switch NRO | Built: `app/out/switch/cars2-nx.nro`, staged in `out/package/` |
-| Game layer (D3D hooks, input, files, audio) | Works: the base's Direct3D hooks and Cars 2's private fast paths are bound to Cars 2's functions, and the game runs on real Switch hardware |
-| **Playable** | **Yes: fully playable on a real Nintendo Switch at stock clocks, without overclocking (user's report, 2026-12-27)** |
+| Playable | Yes, on real Switch hardware at stock clocks |
+| Build | `app/out/switch/cars2-nx.nro`, also staged in `out/package/` |
+| Game data | Your own extracted disc in `game_root/` |
 
-The game is fully playable on stock clocks (user's report, 2026-12-27). The
-goal is to match the original game logic 1:1 by recompiling the game's own
-code, never by guessing what the game does.
+## Recompilation and reimplementation progress
 
-## Progress
-
-**20 of 20 milestones are complete (100%).**
+Bar length shows the part of each system that works. `██████████` is done.
 
 ```text
-████████████████████  100%
+System                         Source                                    Progress
+-----------------------------  ----------------------------------------  ---------------------
+Disc extraction / verifier     tools/rust/cars2ctl, cars2_build.py       ██████████ 100%
+Host tools                     tools/cars2_build.py host                 ██████████ 100%
+PowerPC recompilation          renut_manifest.toml, post_codegen.py     ██████████ 100%
+Shader dump and translation    cars2_shader_dump.py, switch_shaders.py   ██████████ 100%
+Switch build and deko3d        app/CMakeLists.txt, renut_engine          ██████████ 100%
+D3D hooks and game layer       app/src/cars2_hooks.cpp                   ██████████ 100%
+Input                          sdk/src/input                             ██████████ 100%
+Graphics, shaders and HUD      app/src/renut_engine/gpu                  ██████████ 100%
+Audio: XMA music, speech, FX   sdk/src/audio                             ██████████ 100%
+Save files and settings        sdk/src/filesystem, cars2.toml            ██████████ 100%
+Real Switch hardware test      stock clocks, 2026-12-27                  ██████████ 100%
+-----------------------------  ----------------------------------------  ---------------------
+Overall                        Cars 2 on Nintendo Switch                 ██████████ 100%
 ```
 
-| Group | Milestones | Complete |
-|-------|------------|----------|
-| Build, tools and documentation | 1-6, 20 | 7 of 7 |
-| Boot to the main menu | 7-13 | 7 of 7 |
-| Playing the game | 14-19 | 6 of 6 |
+## Performance
 
-The game is fully playable on a real Switch at stock clocks. The only work
-left is further maintenance and performance optimization.
+The game runs on real Switch hardware. These are console results, not PC
+emulator results.
 
-| # | Milestone | State |
-|---|-----------|:-----:|
-| 1 | Repository layout and no game files | ✅ done |
-| 2 | Rust disc reader and verifier (`cars2ctl`) | ✅ done |
-| 3 | Host tools (SDK generator, SPIRV-Cross, uam, glslang, XenosRecomp, DXC) | ✅ done |
-| 4 | ReXGlue code generation (355 files) and post-codegen passes | ✅ done |
-| 5 | Shader dump: 1,208 containers, 1,208 compiled, 0 failed | ✅ done |
-| 6 | First Switch NRO (`cars2-nx.nro`) and SD package | ✅ done |
-| 7 | Game boots in Eden: fibers, threads and the first render frame | ✅ done |
-| 8 | Cars 2 D3D device hooks and private fast paths bound | ✅ done |
-| 9 | Pixar and Disney logo movies | ✅ done |
-| 10 | Opening 3D cutscene with subtitles | ✅ done |
-| 11 | Flash UI shapes (cyan frame, loading panel) | ✅ done |
-| 12 | UI font atlas and loading screen text | ✅ done |
-| 13 | Main menu and level select | ✅ done: the menu draws correctly and a race can be chosen from it (user's report) |
-| 14 | First gameplay frame after the loading screen | ✅ done: the user played the first tutorial (little or no graphical problems) |
-| 15 | Gameplay: driving, missions, garage | ✅ done: fully playable on a real Switch at stock clocks (user's report, 2026-12-27) |
-| 16 | Save files and settings | ✅ done |
-| 17 | Switch input in menus and gameplay | ✅ done: menus and gameplay on a real Switch (user's report, 2026-12-27) |
-| 18 | Audio: XMA music, speech and effects | ✅ done |
-| 19 | Real Switch hardware test | ✅ done: fully playable at stock clocks (user's report, 2026-12-27) |
-| 20 | Documentation (README, JOURNEY, build guide) | ✅ done |
+| Mode | Result |
+| --- | --- |
+| **Default: 30 fps lock** | Recommended. `frame_cap = "30"` is compiled into the NRO and shipped in `dist/switch/cars2-nx/cars2.toml`. It gives even frame times. |
+| Stock clocks | Fully playable (user test, 2026-12-27). |
+| Maximum overclock (Horizon OC), uncapped | About 34–40 fps. 60 fps is not reached. |
 
-Detailed notes and logs live in [JOURNEY.md](JOURNEY.md).
+The 30 fps lock is the default because even a maximum Horizon OC overclock does
+not push the game past about 34–40 fps. To unlock the frame rate, set
+`frame_cap = "Off"` in `cars2.toml`; the game can then run at up to 60 fps.
 
 ## What is in the repository
 
@@ -78,19 +68,18 @@ Detailed notes and logs live in [JOURNEY.md](JOURNEY.md).
 | --- | --- |
 | `app/` | Game layer, renderer, shader translator, CMake project |
 | `sdk/` | ReXGlue SDK with the Switch/Horizon layer |
-| `tools/` | Codegen, post-codegen passes, cross-platform build driver, disc/shader tools, Rust disc tool |
-| `docs/` | Base documentation and `cars2-notes.md` for this port |
+| `tools/` | Codegen, post-codegen passes, build driver, disc and shader tools, Rust disc tool |
+| `docs/` | Base documentation, `cars2-notes.md` and the cover art |
 | `dist/` | Files that go on the SD card |
-| `JOURNEY.md` | Progress log, decisions and open problems |
+| `JOURNEY.md` | Full development log |
 
 ## Requirements
 
 - Python 3.14 or newer (the shader step uses its `compression.zstd`), with
   `xxhash` and `Pillow`: `python -m pip install xxhash Pillow`
 - CMake 3.25 or newer and Ninja
-- Clang 18 or newer (LLVM-MinGW works on Windows; on Windows unpack it under
-  `../.toolchain/llvm-mingw/` or put Clang on `PATH`; no Visual Studio is
-  required for the generator)
+- Clang 18 or newer (LLVM-MinGW works on Windows; unpack it under
+  `../.toolchain/llvm-mingw/` or put Clang on `PATH`)
 - Git (to fetch SPIRV-Cross and the DXC binaries when building the host tools)
 - Rust (stable or nightly) for `cars2ctl`; optional, the Python extractor works too
 - [devkitPro](https://devkitpro.org) with devkitA64, libnx and deko3d (for the Switch NRO)
@@ -99,7 +88,7 @@ Detailed notes and logs live in [JOURNEY.md](JOURNEY.md).
 ## Build
 
 All commands run from this folder. They work in Git Bash, Linux and macOS
-shells. No PowerShell and no `.bat` file is used.
+shells. No PowerShell or `.bat` file is needed.
 
 ```sh
 # 0. Check the machine and the tools
@@ -108,17 +97,16 @@ python tools/cars2_build.py doctor
 # 1. Read your disc into ../game (outside the repository)
 python tools/cars2_build.py extract --iso "path/to/Cars 2.iso"
 
-# 2. Optional: build the Rust disc tool into tools/bin/ (fast verifier and extractor)
+# 2. Optional: build the Rust disc tool into tools/bin/
 python tools/cars2_build.py rust
 
-# 3. Build the host tools once (Clang + CMake + Ninja + git)
-#    SDK generator, SPIRV-Cross, uam, glslangValidator, XenosRecomp, DXC
+# 3. Build the host tools once
 python tools/cars2_build.py host
 
 # 4. Translate the game's PowerPC into C++ and run the base's passes
 python tools/cars2_build.py codegen
 
-# 5. Dump the shader containers from your extracted disc and translate them
+# 5. Dump and translate the shaders
 python tools/cars2_build.py shaders
 
 # 6. Build the Switch NRO
@@ -132,16 +120,9 @@ The NRO is `app/out/switch/cars2-nx.nro` (also copied to `out/package/`).
 The build turns `REX_SWITCH_OPUS` off: Cars 2's sound is XMA and it has no
 Opus media, so devkitPro's optional `switch-libopus` is not needed.
 
-`tools/deko3d_build_tools.py` builds only the shader host tools (SPIRV-Cross,
-uam, glslangValidator, XenosRecomp) for scripts that need just those.
-
-On Windows without MSVC, `python tools/cars2_build.py rust` builds the
-`x86_64-pc-windows-gnu` target with LLVM-MinGW and copies the binary to
-`tools/bin/`.
-
 ## SD card layout
 
-```
+```text
 sdmc:/switch/cars2-nx/cars2-nx.nro     the program
 sdmc:/switch/cars2-nx/cars2.toml       settings
 sdmc:/switch/cars2-nx/game_root/       your extracted disc (default.xex, assets/, data_xb360/, ...)
@@ -150,8 +131,8 @@ sdmc:/switch/cars2-nx/game_root/       your extracted disc (default.xex, assets/
 The game data is never packed into the NRO. The NRO reads it from `game_root`.
 The log is written next to the NRO (`rex_stderr.log`, `rex_crash.log`).
 
-For a steady 30 fps, remove the `#` before `frame_cap = "30"` in
-`cars2.toml`. Without it the game runs at up to 60 fps.
+The shipped `cars2.toml` sets the 30 fps lock. Change `frame_cap` there to
+unlock it or choose another cap.
 
 ## Legal and credits
 

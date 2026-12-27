@@ -11,3 +11,6 @@ switch_guest_stack_mb = 8
 # made by the port's UI thread every 16 ms. Test whether not drawing it helps the frame rate. A key in cars2.toml
 # (banjo_show_fps = true) turns it back on.
 banjo_show_fps = false
+# Cars 2 (2026-12-27): 30 fps lock by default. At maximum overclock (Horizon OC) the uncapped game reaches only
+# about 34-40 fps, so the lock gives even frame times. A frame_cap in cars2.toml still overrides this.
+frame_cap = "30"

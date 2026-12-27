@@ -1131,6 +1131,9 @@ This is not one of the GPU hangs above.
 - This is the first run on real hardware. Before it, the game had only been tested in Eden on the test PC.
 - This closes the open work list: the game is complete, and only further maintenance and
   performance optimization remain.
+- The default frame cap is now `"30"` (`app/katamari_switch_defaults.toml`, compiled into the NRO, and
+  `dist/switch/cars2-nx/cars2.toml`, shipped on the SD card): at maximum overclock (Horizon OC) the uncapped game
+  reaches only about 34-40 fps (user's report), so the 30 fps lock gives even frame times.
 
 ## Open work, in order
 
