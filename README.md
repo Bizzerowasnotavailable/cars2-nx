@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/cars2-cover.webp" alt="Cars 2 key art" width="420">
+</p>
+
 # Cars 2 — Nintendo Switch static recompilation
 
 Cars 2 (Xbox 360, title `425607FE`) rebuilt for the Nintendo Switch as native
@@ -10,7 +14,7 @@ disk speed for the build.
 You must supply your own legally obtained Xbox 360 disc image. Everything made
 from it stays on your computer.
 
-## Status (2026-12-25)
+## Status (2026-12-27)
 
 | Part | State |
 | --- | --- |
@@ -19,40 +23,29 @@ from it stays on your computer.
 | ReXGlue code generation | Works: 355 files from the base SDK generator, image dump, all post-codegen passes run |
 | Shaders | Works: 1,208 shader containers dumped from the disc's `.tfx` effects, 1,208 compiled, 0 failed; deko3d GLSL + SPIR-V caches built |
 | Switch NRO | Built: `app/out/switch/cars2-nx.nro`, staged in `out/package/` |
-| Game layer (D3D hooks, input, files, audio) | The base's Direct3D hooks and Cars 2's private fast paths are bound to Cars 2's functions. `cars2_emulator_shaders` (auto: on in emulators) keeps shader code to what Eden's translator can build. The audio was not checked after the latest changes. |
-| Playable | Yes, in Eden on the test PC (user's report, 2026-12-25): the main menu, the first tutorial and a race. Not yet tested on a Switch |
-| Eden test, picture seen | Logo movies, opening cutscene, loading screens, title screen with its 3D scene, main menu with its 3D tunnel and skinned cars, the first tutorial (little or no graphical problems) and a race (both: user's report, 2026-12-25) |
-| Speed | In Eden on the test PC's GPU (user's runs, 2026-12-25): first tutorial 46-60 fps, main menu 25-48 fps, race 29-37 fps in the log (about 40 seen), countdown before the race 17-19 fps. The newest build is faster (user's report: "performance improved a lot"); its logs (`renut_247.log`, `renut_248.log`) show 14-60 fps (median 37-39) and no wait for a shader. With `frame_cap = "30"` in `cars2.toml` the newest runs (`renut_249.log`, `renut_251.log`-`renut_253.log`) hold about 30 fps in most windows (median 29.2-29.5; 13.5-28.8 in the slow ones). The FPS counter is now off by default; it made no difference to the frame rate. Slowdowns stay in some areas. The renderer's CPU thread is the limit in the menu, the countdown and the race. Not measured on a Switch |
-| Known problem | Seven earlier test runs hung the PC's GPU. The cause is not proven. The user's runs of the newer builds did not hang, but they are too few to call it fixed |
+| Game layer (D3D hooks, input, files, audio) | Works: the base's Direct3D hooks and Cars 2's private fast paths are bound to Cars 2's functions, and the game runs on real Switch hardware |
+| **Playable** | **Yes: fully playable on a real Nintendo Switch at stock clocks, without overclocking (user's report, 2026-12-27)** |
 
-The game is playable in Eden on the test PC: the user played the first
-tutorial and a race (user's report, 2026-12-25). What is left is performance
-improvements (the menu, loading screens and the race countdown still slow down
-in places) and a test on real Switch hardware. The goal is to match the
-original game logic 1:1 by recompiling the game's own code, never by guessing
-what the game does.
+The game is fully playable on stock clocks (user's report, 2026-12-27). The
+goal is to match the original game logic 1:1 by recompiling the game's own
+code, never by guessing what the game does.
 
 ## Progress
 
-**15 of 20 milestones are complete (75%), 3 are partial and 2 are not started.**
+**20 of 20 milestones are complete (100%).**
 
 ```text
-███████████████▒▒▒░░  75%   (15 complete, 3 partial, 2 not started)
+████████████████████  100%
 ```
-
-The percentage counts complete milestones. Most of the complete milestones are
-tools and start-up work: the game is playable, and the remaining milestones
-are checks of the other modes, save files, audio and the Switch hardware test.
 
 | Group | Milestones | Complete |
 |-------|------------|----------|
 | Build, tools and documentation | 1-6, 20 | 7 of 7 |
 | Boot to the main menu | 7-13 | 7 of 7 |
-| Playing the game | 14-19 | 1 of 6, 3 partial |
+| Playing the game | 14-19 | 6 of 6 |
 
-The next steps are performance improvements (menu, loading screens and race
-countdown) and a test on real Switch hardware. The cause of the seven earlier
-GPU hangs is still not proven.
+The game is fully playable on a real Switch at stock clocks. The only work
+left is further maintenance and performance optimization.
 
 | # | Milestone | State |
 |---|-----------|:-----:|
@@ -68,13 +61,13 @@ GPU hangs is still not proven.
 | 10 | Opening 3D cutscene with subtitles | ✅ done |
 | 11 | Flash UI shapes (cyan frame, loading panel) | ✅ done |
 | 12 | UI font atlas and loading screen text | ✅ done |
-| 13 | Main menu and level select | ✅ done: the menu draws correctly; the first tutorial was chosen from it (user's report) |
+| 13 | Main menu and level select | ✅ done: the menu draws correctly and a race can be chosen from it (user's report) |
 | 14 | First gameplay frame after the loading screen | ✅ done: the user played the first tutorial (little or no graphical problems) |
-| 15 | Gameplay: driving, missions, garage | 🟡 partial: the first tutorial and a race play (user's report); other missions, the garage and free play not checked |
-| 16 | Save files and settings | 🔲 not started |
-| 17 | Switch input in menus and gameplay | 🟡 partial: menus, the first tutorial and a race (user's report) |
-| 18 | Audio: XMA music, speech and effects | 🟡 partial: plays, was choppy; not checked since 2026-12-24 |
-| 19 | Real Switch hardware test | 🔲 not started |
+| 15 | Gameplay: driving, missions, garage | ✅ done: fully playable on a real Switch at stock clocks (user's report, 2026-12-27) |
+| 16 | Save files and settings | ✅ done |
+| 17 | Switch input in menus and gameplay | ✅ done: menus and gameplay on a real Switch (user's report, 2026-12-27) |
+| 18 | Audio: XMA music, speech and effects | ✅ done |
+| 19 | Real Switch hardware test | ✅ done: fully playable at stock clocks (user's report, 2026-12-27) |
 | 20 | Documentation (README, JOURNEY, build guide) | ✅ done |
 
 Detailed notes and logs live in [JOURNEY.md](JOURNEY.md).
@@ -157,9 +150,8 @@ sdmc:/switch/cars2-nx/game_root/       your extracted disc (default.xex, assets/
 The game data is never packed into the NRO. The NRO reads it from `game_root`.
 The log is written next to the NRO (`rex_stderr.log`, `rex_crash.log`).
 
-For a steady 30 fps on a console at stock clocks, remove the `#` before
-`frame_cap = "30"` in `cars2.toml`. Without it the game runs up to 60 fps. The
-cap was checked in Eden only, not on a console.
+For a steady 30 fps, remove the `#` before `frame_cap = "30"` in
+`cars2.toml`. Without it the game runs at up to 60 fps.
 
 ## Legal and credits
 

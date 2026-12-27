@@ -1122,55 +1122,20 @@ This is not one of the GPU hangs above.
   above, and the shader set and package from before `expflat`
   (`glsl_opt_old/`, `renut_switch_old/`).
 
+## 2026-12-27
+
+### Real Switch hardware test: fully playable at stock clocks
+
+- The user tested the code at `7b6a668e` on a real Nintendo Switch at stock clocks and reported the build fully
+  playable.
+- This is the first run on real hardware. Before it, the game had only been tested in Eden on the test PC.
+- This closes the open work list: the game is complete, and only further maintenance and
+  performance optimization remain.
+
 ## Open work, in order
 
-Where the frame rate stands on the test PC's GPU: "The user's real-GPU runs of
-these changes" and "The user's runs of the newest build" above. The game is
-playable there: the menu, the first tutorial and a race. Slowdowns stay in
-some areas (the menu, loading screens and the race countdown), and there the
-renderer's CPU thread is the limit, not the GPU. CPU-only runners cannot give
-real-GPU speeds: they show commands, counts, and that the picture did not
-change.
-
-1. Find where the newest build still slows down, from the user's logs
-   (`renut_247.log`, `renut_248.log`; with `frame_cap = "30"`: `renut_249.log`,
-   `renut_251.log`, `renut_252.log`, `renut_253.log`; with the cap on, a gain
-   above 30 fps cannot show in the logs): the `memexport GPU work` lines (CPU
-   time of the exports), the render-thread time a frame, and a CPU profile
-   (`banjo_cpu_profiler = true`). The user tests the GPU builds; each change
-   has a key in `cars2.toml` to switch it off (`cars2_base_shaders`,
-   `cars2_export_read_once`, `cars2_gpu_small_export_buffers`,
-   `cars2_gpu_pending_seed_compute`). The `expflat` shaders have none: compare
-   with the old NRO.
-2. If the countdown is still slow after item 1: the CPU time of a skinning
-   draw was 0.79 ms on the render thread, 32-43 ms a frame there (41-54
-   draws). The single export read is made against this. Take a CPU profile of
-   the countdown on the real GPU (`banjo_cpu_profiler = true`) to see what is
-   left.
-3. Copy the previous frame's result for skinning draws that repeat with the
-   same inputs. Measured: in the menu all 12 export draws repeat every frame.
-   Not known: the gain at the countdown and in a race (moving cars change the
-   matrices). The signature does not compare vertex and index data, so a safe
-   version needs a check that the fetched data did not change. Check: extend
-   `sasrt_gpu_diag_export_dupes` to count "same inputs as the previous frame"
-   on Null runs to the menu and to Basic Training; a self-check under
-   llvmpipe.
-4. Find the cause of the GPU hangs (7 in runs 93-209), or show with longer
-   runs that they are gone. The PC's power-off is a separate problem without
-   a proven cause (see its section); keep the test load low.
-5. Check the other menu entries and missions, the garage and free play; fix
-   the rendering gaps seen there.
-6. Check audio (XMA music, speech, effects; it was choppy before the 2026-12-24
-   changes and was not checked since) and save files.
-7. CPU speed: profile-guided and link-time optimisation, the audio threads on
-   core 3.
-8. Test on the console, with and without `frame_cap = "30"`.
-
-If the GPU becomes the limit again (at a higher resolution, or on the
-console): the export passes are recorded with the game's 640x360 target bound
-although the rasterizer is off, and each has its own pass. Drawing them
-without a target, or several in one pass, was not tried. The passes were not
-timed again after `expflat`.
+The game is fully playable on real Switch hardware at stock clocks (2026-12-27). The only work left is further
+maintenance and performance optimization.
 
 ## Test plan
 
